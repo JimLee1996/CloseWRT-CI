@@ -1,0 +1,7 @@
+# 设备清单：每行一个裸设备名，不带 mediatek_filogic_DEVICE_ 前缀。
+# 空行和 # 注释会被忽略。
+
+# Netcore N60 Pro（MT7986，mtkuboot 变体）
+netcore_n60-pro-mtkuboot
+# Netcore N60 Pro（MT7986；另有别名 netis NX62 V1）
+netcore_n60-pro
