@@ -5,21 +5,60 @@
 PKG_PATH="$GITHUB_WORKSPACE/wrt/package"
 cd "$PKG_PATH" || exit 1
 
+#内容哈希：文件取自身哈希，目录取全部文件的汇总哈希，用来判断修补是否真的生效
+#sed 在"没有匹配到任何内容"时同样返回 0，光看退出码会把空转误报成修补成功
+if command -v md5sum > /dev/null 2>&1; then
+	CHECKSUM=(md5sum)
+elif command -v sha256sum > /dev/null 2>&1; then
+	CHECKSUM=(sha256sum)
+else
+	CHECKSUM=(shasum -a 256)
+fi
+
+hash_path() {
+	if [ -d "$1" ]; then
+		find "$1" -type f -exec "${CHECKSUM[@]}" {} + 2>/dev/null | sort | "${CHECKSUM[@]}" | cut -d' ' -f1
+	elif [ -f "$1" ]; then
+		"${CHECKSUM[@]}" "$1" | cut -d' ' -f1
+	else
+		echo "absent"
+	fi
+}
+
 #修补命令统一入口：FIX <名称> <守卫路径> <命令...>
-#守卫路径不存在时跳过；命令失败时提示但不中断后续流程
+#守卫路径不存在时跳过；命令失败或未产生任何改动时发 ::warning:: 提示，但不中断后续流程
+FIX_APPLIED=0
+FIX_NOCHANGE=0
+FIX_FAILED=0
+FIX_SKIPPED=0
+
 FIX() {
 	local NAME=$1
 	local GUARD=$2
 	shift 2
 
 	if [ ! -d "$GUARD" ] && [ ! -f "$GUARD" ]; then
+		FIX_SKIPPED=$((FIX_SKIPPED + 1))
 		return 0
 	fi
 
+	local BEFORE AFTER
+	BEFORE=$(hash_path "$GUARD")
+
 	echo " "
 	if "$@"; then
-		echo "$NAME has been fixed!"
+		AFTER=$(hash_path "$GUARD")
+		if [ "$BEFORE" = "$AFTER" ]; then
+			FIX_NOCHANGE=$((FIX_NOCHANGE + 1))
+			echo "::warning::$NAME 修补命令执行成功，但 $GUARD 内容未变化，上游可能已改动"
+			echo "$NAME unchanged; upstream may have changed."
+		else
+			FIX_APPLIED=$((FIX_APPLIED + 1))
+			echo "$NAME has been fixed!"
+		fi
 	else
+		FIX_FAILED=$((FIX_FAILED + 1))
+		echo "::warning::$NAME 修补命令执行失败，已跳过"
 		echo "$NAME fix failed; continuing!"
 	fi
 }
@@ -69,3 +108,10 @@ FIX_SING_BOX() {
 	sed -i "/GO_PKG_TAGS:=\$(subst/! s|^[[:space:]]*GO_PKG_TAGS:=.*|  GO_PKG_TAGS:=$SING_BOX_TAGS|" "$SB_FILE"
 }
 FIX "sing-box" "$SB_FILE" FIX_SING_BOX
+
+#修补结果汇总：失败的项在 Actions 页面已有 ::warning:: 注解，这里再补一行便于速览
+echo " "
+echo "修补汇总：生效 $FIX_APPLIED 项，无变化 $FIX_NOCHANGE 项，失败 $FIX_FAILED 项，跳过 $FIX_SKIPPED 项（共 $((FIX_APPLIED + FIX_NOCHANGE + FIX_FAILED + FIX_SKIPPED)) 项）"
+if [ "$FIX_FAILED" -gt 0 ] || [ "$FIX_NOCHANGE" -gt 0 ]; then
+	echo "存在失败或无变化的修补项，请检查上方 ::warning:: 注解。"
+fi
