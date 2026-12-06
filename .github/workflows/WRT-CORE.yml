@@ -126,23 +126,38 @@ jobs:
             # 没给地址：用传入的来源拼；来源也没给，就用声明
             WRT_REPO="https://github.com/${WRT_SOURCE_INPUT:-$TARGET_SOURCE}.git"
           fi
+
+          # 把克隆地址归一化成 owner/repo：https / http / ssh 三种写法，外加可选的 .git 后缀。
+          # 写成函数是因为同一条归一化要跑两次（一次由 WRT_REPO 推出产物名里的来源，
+          # 一次把传入的 WRT_REPO 与 target.conf 的声明对比）。抄两份的代价不是重复本身，
+          # 而是两条链会慢慢分叉——那会让"产物名"与"漂移告警"对同一个地址给出不同判断。
+          normalize_repo() {
+            local repo=${1:-}
+            repo=${repo#https://github.com/}
+            repo=${repo#http://github.com/}
+            repo=${repo#git@github.com:}
+            repo=${repo%.git}
+            printf '%s' "$repo"
+          }
+
           # 由克隆地址归一化出 owner/repo（与下面告警用的归一化规则一致）
-          WRT_SOURCE=${WRT_REPO#https://github.com/}
-          WRT_SOURCE=${WRT_SOURCE#http://github.com/}
-          WRT_SOURCE=${WRT_SOURCE#git@github.com:}
-          WRT_SOURCE=${WRT_SOURCE%.git}
+          WRT_SOURCE=$(normalize_repo "$WRT_REPO")
 
           # 传入值与 target.conf 的声明应当一致，不一致只告警不阻塞：
           # 源码库换源/换分支是正常操作，阻塞会让发布卡死。真正的来源以实际克隆用的
           # WRT_REPO/WRT_BRANCH 为准，这里的告警只是把"声明落后于传参"显式暴露出来。
           # 只在真的传了值时才比：没传是"没有声明"，不是"声明不一致"，不该报警。
-          WRT_DECL_REPO=${WRT_REPO_INPUT}
-          WRT_DECL_REPO=${WRT_DECL_REPO#https://github.com/}
-          WRT_DECL_REPO=${WRT_DECL_REPO#http://github.com/}
-          WRT_DECL_REPO=${WRT_DECL_REPO#git@github.com:}
-          WRT_DECL_REPO=${WRT_DECL_REPO%.git}
+          WRT_DECL_REPO=$(normalize_repo "$WRT_REPO_INPUT")
           if [ -n "$WRT_REPO_INPUT" ] && [ "$WRT_DECL_REPO" != "$TARGET_SOURCE" ]; then
             echo "::warning::WRT_REPO=$WRT_REPO_INPUT 与 targets/$WRT_TARGET/target.conf 的 TARGET_SOURCE=$TARGET_SOURCE 不一致（仍按 WRT_REPO 克隆）"
+          fi
+          # 同时传了 WRT_SOURCE 与 WRT_REPO、且两者指向不同来源时，WRT_SOURCE 会被上面的
+          # 归一化覆盖掉。克隆地址是权威（git 真的只用它），所以覆盖是对的；但不能**静默**
+          # 覆盖——用户填了 A、产物却按 B 命名时，日志里必须留下能解释这件事的一行。
+          # 两个值都写出来，读者才知道该改哪一个。
+          WRT_SOURCE_INPUT_NORMALIZED=$(normalize_repo "$WRT_SOURCE_INPUT")
+          if [ -n "$WRT_SOURCE_INPUT" ] && [ "$WRT_SOURCE_INPUT_NORMALIZED" != "$WRT_SOURCE" ]; then
+            echo "::warning::WRT_SOURCE=$WRT_SOURCE_INPUT 与由 WRT_REPO=$WRT_REPO 推出的来源 $WRT_SOURCE 不一致（仍按 WRT_REPO 命名产物）"
           fi
           if [ -n "$WRT_BRANCH_INPUT" ] && [ "$WRT_BRANCH_INPUT" != "$TARGET_BRANCH" ]; then
             echo "::warning::WRT_BRANCH=$WRT_BRANCH_INPUT 与 targets/$WRT_TARGET/target.conf 的 TARGET_BRANCH=$TARGET_BRANCH 不一致（仍按 WRT_BRANCH 克隆）"
