@@ -190,10 +190,18 @@ for GROUP_FILE in "$GROUP_DIR"/*; do
 	done <<< "$(sort -r "$GROUP_FILE")"
 done
 
-if [ -n "${PRUNE_DRY_RUN:-}" ]; then
-	echo "预演完成：将删除 $DELETED 个发布，保留 $KEPT 个（未删除任何内容）"
+#保留数按 target 分组，只报一个合计会被读成"全局保留 N 个"——那正是本脚本要反对的口径，
+#  所以把分组规则一起打出来，否则日志自己就在误导看日志的人
+if [ "$KEEP" -eq 0 ]; then
+	RETENTION="每个 target 全部删除"
 else
-	echo "清理完成：删除 $DELETED 个发布，保留 $KEPT 个，失败 $FAILED 个"
+	RETENTION="每个 target 各保留 $KEEP 条"
+fi
+
+if [ -n "${PRUNE_DRY_RUN:-}" ]; then
+	echo "预演完成：将删除 $DELETED 个发布，保留 $KEPT 个（${RETENTION}；未删除任何内容）"
+else
+	echo "清理完成：删除 $DELETED 个发布，保留 $KEPT 个（${RETENTION}），失败 $FAILED 个"
 fi
 
 if [ "$FAILED" -gt 0 ]; then
