@@ -177,10 +177,17 @@ jobs:
 
       - name: Custom Packages
         run: |
-          cd ./wrt/package/
+          cd ./wrt/
 
-          $GITHUB_WORKSPACE/Scripts/Packages.sh
-          $GITHUB_WORKSPACE/Scripts/Handles.sh
+          # 配置前调用点：targets/<name>/scripts/pre-config.sh（改 feeds、改包源码）
+          # 缺失即静默跳过，只有配置文件、没有脚本的 target 也能构建。
+          # ${WRT_CONFIG,,} 取小写 target 名：WRT_CONFIG 当前仍是 MT7981/MT7986，统一命名在 #6。
+          PRE_CONFIG="$GITHUB_WORKSPACE/targets/${WRT_CONFIG,,}/scripts/pre-config.sh"
+          if [ -f "$PRE_CONFIG" ]; then
+            "$PRE_CONFIG"
+          else
+            echo "跳过 $PRE_CONFIG（该 target 未提供 pre-config.sh）"
+          fi
 
       - name: Custom Settings
         run: |
@@ -192,7 +199,14 @@ jobs:
             cat $GITHUB_WORKSPACE/Config/$WRT_CONFIG.txt $GITHUB_WORKSPACE/Config/GENERAL.txt >> .config
           fi
 
-          $GITHUB_WORKSPACE/Scripts/Settings.sh
+          # 配置后调用点：targets/<name>/scripts/post-config.sh（源码改写 + 修补，须在 make defconfig 之前）
+          POST_CONFIG="$GITHUB_WORKSPACE/targets/${WRT_CONFIG,,}/scripts/post-config.sh"
+          if [ -f "$POST_CONFIG" ]; then
+            "$POST_CONFIG"
+          else
+            echo "跳过 $POST_CONFIG（该 target 未提供 post-config.sh）"
+          fi
+
           $GITHUB_WORKSPACE/.github/scripts/prepare-build-host.sh
 
           make defconfig -j$(nproc) && make clean -j$(nproc)
