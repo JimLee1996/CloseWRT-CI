@@ -100,7 +100,7 @@ assert_eq "$(printf '%s\n%s' 'mt7981' 'mt7986')" "$(jq_names "$OUT")" \
 
 #不给参数与给空串是同一件事：workflow 里 `${{inputs.TARGETS}}` 未填时渲染成空串，
 #但本地手跑时更自然的写法是干脆不传。
-run_resolver "" 
+run_resolver ""
 assert_eq "0" "$RC" "不传参数应当退出 0（等价于留空）"
 assert_eq "$(printf '%s\n%s' 'mt7981' 'mt7986')" "$(jq_names "$OUT")" \
 	"不传参数应当解析成全部 target"
