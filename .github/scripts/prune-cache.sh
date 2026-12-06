@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 VIKINGYFY
 
-#缓存清理统一入口：Cache-Clean 手动清理与 cache-rollover 代际轮转共用
+#缓存清理统一入口：Clean 手动清理与 cache-rollover 代际轮转共用
 #  prune-cache.sh                         清空全部缓存
 #  prune-cache.sh <PREFIX>                只清 <PREFIX>- 前缀的缓存
 #  prune-cache.sh <PREFIX> --keep <KEY>   只清该前缀，保留 <KEY> 这一代
 #  --ref <REF>                            限定分支引用，缺省覆盖所有分支
 #  PRUNE_FORCE=1                          跳过"有编译正在进行"的检查
+#  PRUNE_DRY_RUN=1                        只列出将删除的缓存，不真删
 
 set -euo pipefail
 
@@ -96,6 +97,23 @@ if [ -z "${PRUNE_FORCE:-}" ]; then
 fi
 
 if [ -z "$PREFIX" ]; then
+	if [ -n "${PRUNE_DRY_RUN:-}" ]; then
+		#预演要如实覆盖"全清"这条路径，不能因为没前缀就静默什么都不报
+		if ! ALL_LIST=$(gh cache list --repo "$REPO" --limit 1000 \
+			--json id,key --jq '.[] | [.id, .key] | @tsv'); then
+			echo "无法查询缓存列表，已中止" >&2
+			exit 1
+		fi
+		DELETED=0
+		while IFS=$'\t' read -r CACHE_ID CACHE_KEY; do
+			[ -n "$CACHE_ID" ] || continue
+			echo "将删除缓存：$CACHE_KEY"
+			DELETED=$((DELETED + 1))
+		done <<< "$ALL_LIST"
+		echo "预演完成：将清空全部缓存，共 $DELETED 个（未删除任何内容）"
+		exit 0
+	fi
+
 	if [ -n "$REF" ]; then
 		gh cache delete --all --succeed-on-no-caches --repo "$REPO" --ref "$REF"
 	else
@@ -141,6 +159,11 @@ while IFS=$'\t' read -r CACHE_ID CACHE_KEY; do
 		KEPT=$((KEPT + 1))
 		continue
 	fi
+	if [ -n "${PRUNE_DRY_RUN:-}" ]; then
+		DELETED=$((DELETED + 1))
+		echo "将删除缓存：$CACHE_KEY"
+		continue
+	fi
 	if gh cache delete "$CACHE_ID" --repo "$REPO" > /dev/null; then
 		DELETED=$((DELETED + 1))
 		echo "已删除缓存：$CACHE_KEY"
@@ -149,5 +172,10 @@ while IFS=$'\t' read -r CACHE_ID CACHE_KEY; do
 		annotate "删除缓存 ${CACHE_ID}（${CACHE_KEY}）失败"
 	fi
 done <<< "$TARGET_LIST"
+
+if [ -n "${PRUNE_DRY_RUN:-}" ]; then
+	echo "预演完成：前缀 $PREFIX-，将删除 $DELETED 个，保留 $KEPT 个（未删除任何内容）"
+	exit 0
+fi
 
 echo "清理完成：前缀 $PREFIX-，删除 $DELETED 个，保留 $KEPT 个，失败 $FAILED 个"

@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 VIKINGYFY
+
+#清理缓存与固件发布。保留策略的唯一权威：CWRT-ALL 不再自己删发布。
+#两个触发源、两套参数：手动留空=全清空；编译后默认保留 3 条且只碰发布。
+#缓存的代际轮转归 WRT-CORE 的 cache-rollover，编译后这条路径不碰缓存。
+
+name: Clean
+
+on:
+  #手动清理
+  workflow_dispatch:
+    inputs:
+      CACHE:
+        description: '删除缓存'
+        required: false
+        type: boolean
+        default: false
+      CACHE_PREFIX:
+        description: '缓存前缀，留空清理全部'
+        required: false
+        type: string
+        default: ''
+      RELEASES:
+        description: '删除固件发布'
+        required: false
+        type: boolean
+        default: false
+      RELEASES_KEEP:
+        description: '每个 target 保留的发布数，留空或 0 表示全部删除'
+        required: false
+        type: string
+        default: ''
+      DRY_RUN:
+        description: '预演：只列出将删除的内容，不真删'
+        required: false
+        type: boolean
+        default: false
+  #编译后清理：CWRT-ALL 在构建成功后调用
+  workflow_call:
+    inputs:
+      #固定为真：编译后只裁发布。这里显式声明而不是靠"没传就是假"，
+      #  是因为 github 上下文在复用 workflow 中始终取自调用方，
+      #  分不出自己是被调用还是被手动触发
+      RELEASES:
+        description: '删除固件发布'
+        required: false
+        type: boolean
+        default: true
+      RELEASES_KEEP:
+        description: '每个 target 保留的发布数，留空或 0 表示全部删除'
+        required: false
+        type: string
+        default: '3'
+      DRY_RUN:
+        description: '预演：只列出将删除的内容，不真删'
+        required: false
+        type: boolean
+        #自动路径恒不预演：预演是手动核对的入口，不该变成每周空转的绿色日志
+        default: false
+
+permissions: write-all
+
+env:
+  GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate Options
+        env:
+          #两条路径的输入都从各自声明里的默认值取，未声明的取到空串
+          CACHE: ${{inputs.CACHE}}
+          CACHE_PREFIX: ${{inputs.CACHE_PREFIX}}
+          RELEASES: ${{inputs.RELEASES}}
+          RELEASES_KEEP: ${{inputs.RELEASES_KEEP}}
+        run: |
+          if [ "$CACHE" != "true" ] && [ "$RELEASES" != "true" ]; then
+            echo "::error::未选择任何清理项：请勾选「删除缓存」或「删除固件发布」"
+            exit 1
+          fi
+
+          #填了值却没勾对应选项，值不会生效，必须点名，否则会被误以为已经生效
+          if [ "$CACHE" != "true" ] && [ -n "$CACHE_PREFIX" ]; then
+            echo "::warning::未勾选「删除缓存」，CACHE_PREFIX 已忽略：$CACHE_PREFIX"
+          fi
+          if [ "$RELEASES" != "true" ] && [ -n "$RELEASES_KEEP" ]; then
+            echo "::warning::未勾选「删除固件发布」，RELEASES_KEEP 已忽略：$RELEASES_KEEP"
+          fi
+
+  cache:
+    needs: validate
+    if: ${{ inputs.CACHE == true }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Projects
+        uses: actions/checkout@main
+
+      - name: Cache Clean
+        env:
+          GH_REPO: ${{github.repository}}
+          WRT_CACHE_PREFIX: ${{inputs.CACHE_PREFIX}}
+          PRUNE_DRY_RUN: ${{inputs.DRY_RUN == true && '1' || ''}}
+        run: |
+          $GITHUB_WORKSPACE/.github/scripts/prune-cache.sh "$WRT_CACHE_PREFIX"
+
+  release:
+    needs: validate
+    if: ${{ inputs.RELEASES == true }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Projects
+        uses: actions/checkout@main
+
+      - name: Release Clean
+        env:
+          GH_REPO: ${{github.repository}}
+          WRT_RELEASES_KEEP: ${{inputs.RELEASES_KEEP}}
+          PRUNE_DRY_RUN: ${{inputs.DRY_RUN == true && '1' || ''}}
+        run: |
+          $GITHUB_WORKSPACE/.github/scripts/prune-release.sh "$WRT_RELEASES_KEEP"

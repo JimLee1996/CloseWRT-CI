@@ -34,16 +34,17 @@ permissions: write-all
 
 #CI任务
 jobs:
-  cleanup:
+  #只清运行记录。发布的保留策略归 Clean workflow，这里不再删发布和标签——
+  #  两套口径并存时，编得勤的 target 会把另一个 target 的发布历史挤空而 run 全绿。
+  clean-workflows:
     runs-on: ubuntu-latest
     steps:
-      - name: Delete old Releases and Workflows
+      - name: Delete old Workflow runs
         uses: ophub/delete-releases-workflows@main
         with:
           gh_token: ${{secrets.GITHUB_TOKEN}}
-          delete_releases: true
-          releases_keep_latest: 3
-          delete_tags: true
+          delete_releases: false
+          delete_tags: false
           delete_workflows: true
           workflows_keep_day: 3
 
@@ -52,7 +53,7 @@ jobs:
   #CI 依然全绿、新 target 静默不编，那是本议题要消灭的失败模式。
   #名单与白名单的唯一实现在 .github/scripts/resolve-targets.sh，这里只负责搬运。
   prepare:
-    needs: cleanup
+    needs: clean-workflows
     runs-on: ubuntu-latest
     outputs:
       #一行紧凑 JSON 数组（形如 ["目标一","目标二"]），config 的矩阵直接 fromJSON 它
@@ -78,8 +79,8 @@ jobs:
 
   config:
     #prepare 失败时 config 不得启动：矩阵是它算出来的，没有矩阵就没有构建
-    #cleanup 留在 needs 里是为了保持"先清理旧 release 再编译"的顺序
-    needs: [cleanup, prepare]
+    #clean-workflows 留在 needs 里是为了保持"先清运行记录再编译"的顺序
+    needs: [clean-workflows, prepare]
     name: ${{matrix.TARGET}}
     strategy:
       fail-fast: false
@@ -110,3 +111,12 @@ jobs:
       WRT_PACKAGE: ${{inputs.PACKAGE}}
       #仅输出配置文件
       WRT_TEST: ${{inputs.TEST}}
+
+  #编译后裁剪发布：保留数按 target 分组，由 Clean.yml 的 workflow_call 默认值给出，
+  #  这里不重复写一遍。编译失败时 needs 天然让它不跑——没产出新固件就不该裁旧的。
+  #缓存不在这条路径上：WRT-CORE 的 cache-rollover 每次编译后已按代轮转过，
+  #  再清一次只会换来一次小时级的冷编译。
+  clean:
+    needs: config
+    uses: ./.github/workflows/Clean.yml
+    permissions: write-all
