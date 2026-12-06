@@ -217,21 +217,59 @@ GITHUB_OUTPUT_FILE="$TMP/github_output"
 #run_init_step <WRT_TARGET=...> [其它 KEY=VALUE...]
 #把 step 放进与 CI 等价的桩环境跑一次，结果留在 INIT_RC / INIT_OUT，
 #写进 $GITHUB_ENV 的内容留在 GITHUB_ENV_FILE。
+#
+#三个源码参数是"默认给、可覆盖、可清空"：
+#  - 默认值取 target.conf 的声明（§1e 已断言各 target 一致，这里不再手抄一份字面量，
+#    否则改 target.conf 时这份默认值会悄悄落后）；
+#  - 调用方传同名 KEY=VALUE 即以传入值为准（env 对同名赋值取最后一个）；
+#  - 传 `WRT_SOURCE=` 即清空。"清空"正是 CI 里"未传"的样子：workflow 的 env: 块把
+#    未传的输入渲染成空串，变量存在但为空。所以这里给空串，而不是把变量删掉——
+#    删掉只能测出"未设置"，测不出线上真实发生的"设置为空"。
 run_init_step() {
 	: > "$GITHUB_ENV_FILE"
 	: > "$GITHUB_OUTPUT_FILE"
 	INIT_RC=0
+	local -a init_env
+	init_env=(
+		"WRT_SOURCE=$UNIQ_SOURCES"
+		"WRT_REPO=https://github.com/$UNIQ_SOURCES.git"
+		"WRT_BRANCH=$UNIQ_BRANCHES"
+	)
 	INIT_OUT=$(cd "$REPO_ROOT" && env \
 		GITHUB_WORKSPACE="$REPO_ROOT" \
 		GITHUB_ENV="$GITHUB_ENV_FILE" \
 		GITHUB_OUTPUT="$GITHUB_OUTPUT_FILE" \
 		GITHUB_REPOSITORY="JimLee1996/CloseWRT-CI" \
-		WRT_SOURCE="chasey-dev/immortalwrt-mt798x-rebase" \
-		WRT_REPO="https://github.com/chasey-dev/immortalwrt-mt798x-rebase.git" \
-		WRT_BRANCH="25.12" \
+		"${init_env[@]}" \
 		"$@" \
 		bash -e "$INIT_SCRIPT" 2>&1) || INIT_RC=$?
 }
+
+#2a0. 三个源码参数在 workflow_call 里必须是可选的
+#这是"不传就按 target.conf"这条语义的前提：只要还有一个是 required: true，
+#调用方少传一个，Actions 在排工作流阶段就直接拒绝，下面的回落逻辑一行都跑不到。
+#所以这条不能用"跑一遍 step"来测——step 跑得通不代表 workflow 肯被调用。
+input_required() {
+	#input_required <输入名>：取该输入在 workflow_call 里的 required 值（缺省为 true）
+	sed -n "/^      $1:\$/,/^      [A-Za-z_]*:\$/p" "$CORE" \
+		| sed -n 's/^        required:[[:space:]]*\(.*\)$/\1/p' \
+		| head -n 1
+}
+for name in WRT_REPO WRT_BRANCH WRT_SOURCE; do
+	#先证明这一段真的取到了输入声明：sed 的地址范围写错时会返回空串，
+	#而空串 != "true" 会让下面的断言恰好通过——那是一个永远成立的空话。
+	if ! grep -q "^      $name:\$" "$CORE"; then
+		printf 'not ok - WRT-CORE.yml 的 workflow_call 里没有 %s 输入\n' "$name" >&2
+		exit 1
+	fi
+	required=$(input_required "$name")
+	if [ -z "$required" ]; then
+		printf 'not ok - 取不到 %s 的 required 值（输入声明的解析可能已失效）\n' "$name" >&2
+		exit 1
+	fi
+	assert_eq "false" "$required" \
+		"$name 必须是可选输入：required: true 会让'不传就按 target.conf'在排工作流阶段就被拒绝"
+done
 
 #2a. 正常路径：四个声明值进环境，平台/子平台来自 target.conf
 run_init_step WRT_TARGET=mt7981
@@ -241,7 +279,7 @@ ENV_TEXT=$(cat "$GITHUB_ENV_FILE")
 assert_contains "$ENV_TEXT" "WRT_TARGET=mt7981" "WRT_TARGET 应当是构建目标名 mt7981"
 assert_contains "$ENV_TEXT" "WRT_PLATFORM=mediatek" "WRT_PLATFORM 应当是平台 mediatek（来自 target.conf）"
 assert_contains "$ENV_TEXT" "WRT_SUBTARGET=filogic" "WRT_SUBTARGET 应当是子平台 filogic（来自 target.conf）"
-assert_contains "$ENV_TEXT" "WRT_INFO=chasey-dev" "WRT_INFO 应当取自 target.conf 的 TARGET_SOURCE"
+assert_contains "$ENV_TEXT" "WRT_INFO=chasey-dev" "WRT_INFO 应当取自实际克隆的来源（默认即 target.conf 的 TARGET_SOURCE）"
 #缓存前缀的构成规则不变：wrt-<源码>-<分支>-<target>-<平台>-<子平台>。
 #期望值是独立写死的字面量，不是再按同样规则算一遍。
 assert_contains "$ENV_TEXT" \
@@ -296,6 +334,74 @@ run_init_step WRT_TARGET=mt7981 \
 assert_eq "0" "$INIT_RC" "源码与声明不一致时不应阻塞"$'\n'"$INIT_OUT"
 assert_contains "$(cat "$GITHUB_ENV_FILE")" "WRT_INFO=someone-else" \
 	"WRT_INFO 应当取自实际克隆的 WRT_SOURCE，而不是 target.conf 的 TARGET_SOURCE"
+
+#2g. 三个源码参数都不传：回落到 target.conf 的声明，且不告警
+#这三个 workflow_call 输入是可选的：不传时顶部 env: 块把输入渲染成空串——变量存在但为空。
+#所以这里传空串，而不是把变量删掉：删掉只能测出"未设置"，测不出线上真实发生的"设置为空"。
+#期望值取 target.conf 的声明（§1e 已断言各 target 一致），不手抄字面量。
+run_init_step WRT_TARGET=mt7981 WRT_REPO= WRT_BRANCH= WRT_SOURCE=
+assert_eq "0" "$INIT_RC" "不传源码参数时应当按 target.conf 继续，不阻塞"$'\n'"$INIT_OUT"
+assert_not_contains "$INIT_OUT" "::warning::" \
+	'不传源码参数是"没有声明"，不是"声明不一致"，不应发出 warning'
+ENV_TEXT=$(cat "$GITHUB_ENV_FILE")
+assert_contains "$ENV_TEXT" "WRT_INFO=${UNIQ_SOURCES%%/*}" \
+	"不传 WRT_SOURCE 时 WRT_INFO 应当跟随实际克隆的源码（即 target.conf 的 TARGET_SOURCE）"
+assert_contains "$ENV_TEXT" \
+	"WRT_CACHE_PREFIX=wrt-${UNIQ_SOURCES//\//-}-${UNIQ_BRANCHES//\//-}-mt7981-mediatek-filogic" \
+	"不传源码参数时缓存前缀应当用 target.conf 的声明"
+#回落值必须落到 $GITHUB_ENV：下游的 Clone Code 与发布说明读的是 env.WRT_REPO / env.WRT_BRANCH，
+#它们仍是顶部 env: 块渲染出的空串时，git clone --branch "" 会直接失败。
+assert_contains "$ENV_TEXT" "WRT_REPO=https://github.com/$UNIQ_SOURCES.git" \
+	'回落出的 WRT_REPO 必须写进 $GITHUB_ENV，供 Clone Code 使用'
+assert_contains "$ENV_TEXT" "WRT_BRANCH=$UNIQ_BRANCHES" \
+	'回落出的 WRT_BRANCH 必须写进 $GITHUB_ENV，供 Clone Code 使用'
+assert_contains "$ENV_TEXT" "WRT_SOURCE=$UNIQ_SOURCES" \
+	'回落出的 WRT_SOURCE 必须写进 $GITHUB_ENV，供发布说明使用'
+
+#2h. 只传 WRT_BRANCH 且与声明不同：告警，但按传入值走
+#三个参数各自独立回落：没传的用声明，传了的用传入值。混着来时告警必须只针对传了且不同的那个，
+#否则"漏传"会被误报成"漂移"，告警就失去了指向性。
+run_init_step WRT_TARGET=mt7981 WRT_REPO= WRT_SOURCE= WRT_BRANCH="openwrt-24.10"
+assert_eq "0" "$INIT_RC" "只传分支且与声明不同时不应阻塞"$'\n'"$INIT_OUT"
+assert_contains "$INIT_OUT" "::warning::" '传入的分支与声明不一致时应当告警'
+assert_contains "$INIT_OUT" "WRT_BRANCH" '告警应当点名 WRT_BRANCH'
+assert_not_contains "$INIT_OUT" "WRT_REPO" '未传 WRT_REPO（回落到声明）不应产生 WRT_REPO 的告警'
+ENV_TEXT=$(cat "$GITHUB_ENV_FILE")
+assert_contains "$ENV_TEXT" "WRT_BRANCH=openwrt-24.10" '传入的分支应当照用，不被声明覆盖'
+assert_contains "$ENV_TEXT" \
+	"WRT_CACHE_PREFIX=wrt-${UNIQ_SOURCES//\//-}-openwrt-24.10-mt7981-mediatek-filogic" \
+	'缓存前缀必须跟着实际克隆用的分支（传入值），否则会与声明分支共用一份缓存'
+
+#2i. 只传 WRT_SOURCE（不传 WRT_REPO）：克隆地址必须跟着它走，产物名才没有说谎
+#WRT_REPO 与 WRT_SOURCE 是同一件事的两种写法（克隆地址 / 产物名里的 owner/repo 标签）。
+#若两者各自独立回落到声明，就会出现"从声明的库克隆、却按传入的 WRT_SOURCE 命名产物"——
+#固件被标成另一个来源。所以只传其中一个时，另一个必须由它推出。
+run_init_step WRT_TARGET=mt7981 WRT_REPO= WRT_SOURCE="someone-else/forked-tree"
+assert_eq "0" "$INIT_RC" "只传 WRT_SOURCE 时不应阻塞"$'\n'"$INIT_OUT"
+ENV_TEXT=$(cat "$GITHUB_ENV_FILE")
+assert_contains "$ENV_TEXT" "WRT_REPO=https://github.com/someone-else/forked-tree.git" \
+	'只传 WRT_SOURCE 时 WRT_REPO 应当由它推出（否则克隆来源与产物名不一致）'
+assert_contains "$ENV_TEXT" "WRT_INFO=someone-else" 'WRT_INFO 应当跟随实际克隆的来源'
+
+#2j. 反过来：只传 WRT_REPO 时，产物名里的来源也要由它推出
+#这条挡的是另一种错标：从别的库克隆，产物却还叫声明里的名字。
+run_init_step WRT_TARGET=mt7981 WRT_REPO="https://github.com/someone-else/another-tree.git" WRT_SOURCE=
+assert_eq "0" "$INIT_RC" "只传 WRT_REPO 时不应阻塞"$'\n'"$INIT_OUT"
+ENV_TEXT=$(cat "$GITHUB_ENV_FILE")
+assert_contains "$ENV_TEXT" "WRT_SOURCE=someone-else/another-tree" \
+	'只传 WRT_REPO 时 WRT_SOURCE 应当从克隆地址归一化得出'
+assert_contains "$ENV_TEXT" "WRT_INFO=someone-else" \
+	'只传 WRT_REPO 时 WRT_INFO 必须跟随实际克隆的库，而不是 target.conf 的声明'
+
+#2k. 两个都传但互相矛盾：以克隆地址为准
+#WRT_SOURCE 只是个标签，WRT_REPO 才是 git 真正会去拉的东西。矛盾时若让标签赢，
+#产物名就会指向一份从未被克隆的源码——这正是"产物名不得谎报来源"要拦的情况。
+run_init_step WRT_TARGET=mt7981 \
+	WRT_REPO="https://github.com/someone-else/another-tree.git" \
+	WRT_SOURCE="chasey-dev/immortalwrt-mt798x-rebase"
+assert_eq "0" "$INIT_RC" "两者矛盾时不应阻塞"$'\n'"$INIT_OUT"
+assert_contains "$(cat "$GITHUB_ENV_FILE")" "WRT_INFO=someone-else" \
+	'两者矛盾时 WRT_INFO 必须跟随真正被克隆的 WRT_REPO，而不是 WRT_SOURCE 标签'
 
 #---------------- 3. 配置组装：由声明渲染，不再拼 Config/ 文件 ----------------
 #旧实现从 ./Config/<名字>.txt 里 grep 出平台、再 cat 两份 txt 拼 .config。

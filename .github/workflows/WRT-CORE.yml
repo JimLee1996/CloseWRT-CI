@@ -30,14 +30,18 @@ on:
       WRT_PW:
         required: true
         type: string
+      # 源码库/分支/来源三个参数是可选的：不传就按 targets/<target>/target.conf 的声明走。
+      # target.conf 是"这份固件从哪来"的唯一权威，传参只是对它的显式覆盖（换源、试分支）。
+      # 必填会让"按声明构建"这个默认路径变成调用方每次都要抄一遍声明的负担，
+      # 而抄写正是声明会悄悄落后的原因。
       WRT_REPO:
-        required: true
+        required: false
         type: string
       WRT_BRANCH:
-        required: true
+        required: false
         type: string
       WRT_SOURCE:
-        required: true
+        required: false
         type: string
       WRT_PACKAGE:
         required: false
@@ -64,7 +68,7 @@ env:
 
 jobs:
   core:
-    name: ${{inputs.WRT_SOURCE}}
+    name: ${{inputs.WRT_SOURCE || inputs.WRT_TARGET}}
     runs-on: ubuntu-22.04
     outputs:
       cache_prefix: ${{steps.initialize-values.outputs.cache_prefix}}
@@ -107,19 +111,41 @@ jobs:
           WRT_PLATFORM="$TARGET_PLATFORM"
           WRT_SUBTARGET="$TARGET_SUBTARGET"
 
-          # 矩阵传参（WRT_REPO/WRT_BRANCH）与 target.conf 声明应当一致，不一致只告警不阻塞：
+          # WRT_REPO（克隆地址）与 WRT_SOURCE（产物名里的 owner/repo）是同一件事的两种写法。
+          # 克隆地址是权威——git 真的只用它——所以 WRT_SOURCE 一律由 WRT_REPO 推出，
+          # 而不是让两者各自独立取值。否则会出现"从 A 克隆、产物却按 B 命名"：
+          # 固件被标成另一个来源，而编译是绿的，错误只在发布页上看得见。
+          # WRT_SOURCE 只在没给克隆地址时才用来拼出地址。
+          WRT_REPO_INPUT=${WRT_REPO:-}
+          WRT_SOURCE_INPUT=${WRT_SOURCE:-}
+          WRT_BRANCH_INPUT=${WRT_BRANCH:-}
+
+          WRT_BRANCH=${WRT_BRANCH_INPUT:-$TARGET_BRANCH}
+          WRT_REPO="$WRT_REPO_INPUT"
+          if [ -z "$WRT_REPO" ]; then
+            # 没给地址：用传入的来源拼；来源也没给，就用声明
+            WRT_REPO="https://github.com/${WRT_SOURCE_INPUT:-$TARGET_SOURCE}.git"
+          fi
+          # 由克隆地址归一化出 owner/repo（与下面告警用的归一化规则一致）
+          WRT_SOURCE=${WRT_REPO#https://github.com/}
+          WRT_SOURCE=${WRT_SOURCE#http://github.com/}
+          WRT_SOURCE=${WRT_SOURCE#git@github.com:}
+          WRT_SOURCE=${WRT_SOURCE%.git}
+
+          # 传入值与 target.conf 的声明应当一致，不一致只告警不阻塞：
           # 源码库换源/换分支是正常操作，阻塞会让发布卡死。真正的来源以实际克隆用的
-          # WRT_REPO/WRT_BRANCH 为准，这里的告警只是把"声明落后于矩阵"显式暴露出来。
-          WRT_DECL_REPO=${WRT_REPO:-}
+          # WRT_REPO/WRT_BRANCH 为准，这里的告警只是把"声明落后于传参"显式暴露出来。
+          # 只在真的传了值时才比：没传是"没有声明"，不是"声明不一致"，不该报警。
+          WRT_DECL_REPO=${WRT_REPO_INPUT}
           WRT_DECL_REPO=${WRT_DECL_REPO#https://github.com/}
           WRT_DECL_REPO=${WRT_DECL_REPO#http://github.com/}
           WRT_DECL_REPO=${WRT_DECL_REPO#git@github.com:}
           WRT_DECL_REPO=${WRT_DECL_REPO%.git}
-          if [ "$WRT_DECL_REPO" != "$TARGET_SOURCE" ]; then
-            echo "::warning::WRT_REPO=$WRT_REPO 与 targets/$WRT_TARGET/target.conf 的 TARGET_SOURCE=$TARGET_SOURCE 不一致（仍按 WRT_REPO 克隆）"
+          if [ -n "$WRT_REPO_INPUT" ] && [ "$WRT_DECL_REPO" != "$TARGET_SOURCE" ]; then
+            echo "::warning::WRT_REPO=$WRT_REPO_INPUT 与 targets/$WRT_TARGET/target.conf 的 TARGET_SOURCE=$TARGET_SOURCE 不一致（仍按 WRT_REPO 克隆）"
           fi
-          if [ "$WRT_BRANCH" != "$TARGET_BRANCH" ]; then
-            echo "::warning::WRT_BRANCH=$WRT_BRANCH 与 targets/$WRT_TARGET/target.conf 的 TARGET_BRANCH=$TARGET_BRANCH 不一致（仍按 WRT_BRANCH 克隆）"
+          if [ -n "$WRT_BRANCH_INPUT" ] && [ "$WRT_BRANCH_INPUT" != "$TARGET_BRANCH" ]; then
+            echo "::warning::WRT_BRANCH=$WRT_BRANCH_INPUT 与 targets/$WRT_TARGET/target.conf 的 TARGET_BRANCH=$TARGET_BRANCH 不一致（仍按 WRT_BRANCH 克隆）"
           fi
 
           WRT_CACHE_SOURCE=${WRT_SOURCE//\//-}
@@ -131,10 +157,19 @@ jobs:
           {
             echo "WRT_DATE=$(TZ=UTC-8 date +"%y.%m.%d-%H.%M.%S")"
             echo "WRT_MARK=${GITHUB_REPOSITORY%%/*}"
+            # 回落后的三个值必须写回 $GITHUB_ENV：顶部 env: 块里的同名变量是把
+            # workflow_call 输入原样渲染出来的，没传时它们就是空串。下游的 Clone Code
+            # （git clone --branch "" 会直接失败）与发布说明读的是 env.WRT_REPO /
+            # env.WRT_BRANCH，只有在这里覆盖，它们才看得到"实际要用的那份源码"。
+            # Actions 里 $GITHUB_ENV 的写入会覆盖 workflow 级 env:，这条链是可靠的。
+            echo "WRT_REPO=$WRT_REPO"
+            echo "WRT_BRANCH=$WRT_BRANCH"
+            echo "WRT_SOURCE=$WRT_SOURCE"
             # WRT_INFO 取自 WRT_SOURCE 而不是 target.conf 的 TARGET_SOURCE：
             # 实际克隆用的是 WRT_REPO/WRT_BRANCH，产物名必须跟随"真正编进去的源码"，
             # 否则两者不一致时会把固件标成另一个来源。target.conf 的 TARGET_SOURCE
-            # 只用于上面的漂移告警。
+            # 只用于上面的漂移告警。WRT_SOURCE 已由 WRT_REPO 归一化得出（没传参时
+            # WRT_REPO 就来自声明），所以"跟随实际克隆来源"这条语义在任何传参组合下都成立。
             echo "WRT_INFO=${WRT_SOURCE%%/*}"
             echo "WRT_CACHE_PREFIX=$WRT_CACHE_PREFIX"
             echo "WRT_CACHE_TARGET=$WRT_CACHE_TARGET"
