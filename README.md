@@ -40,6 +40,20 @@ https://github.com/VIKINGYFY/UBOOT-CI/releases
 
 固件信息里的时间为编译开始的时间，方便核对源码库的提交时间。
 
+# 如何只编一个 target
+
+在 Actions 里手动运行 `CWRT-ALL` workflow，`TARGETS` 输入决定这次编哪些 target：
+
+| `TARGETS` 填什么 | 效果 |
+|---|---|
+| 留空 | 编**全部** target（`targets/` 下有几个目录就编几个） |
+| `mt7981` | 只编 `mt7981` 这一个 target |
+| `mt7981 mt7986` 或 `mt7981,mt7986` | 编这两个，逗号或空格分隔都认 |
+
+名字就是 `targets/<name>/` 的目录名，小写；写错名字会在解析阶段直接报错并点出哪个名字不认识，
+不会静默少编一个。名单不是写死的：`targets/` 新增目录后留空就编到它，不需要改 workflow 任何一行。
+详见 [targets/README.md](targets/README.md) 第 4 节。
+
 # 目录简要说明
 
 **一个目录一个构建目标。**
