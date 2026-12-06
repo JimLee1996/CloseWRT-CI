@@ -11,14 +11,10 @@ find ./feeds/luci/modules/luci-mod-system/ -type f -name "flash.js" -exec sed -i
 #添加编译日期标识
 find ./feeds/luci/modules/luci-mod-status/ -type f -name "10_system.js" -exec sed -i "s/(\(luciversion || ''\))/(\1) + (' \/ $WRT_MARK-$WRT_DATE')/g" {} +
 
-WIFI_FILE="./package/mtk/applications/mtwifi-cfg/files/mtwifi.sh"
+WIFI_FILE="./package/mtk/applications/mtwifi-cfg-ucode/files/lib/wifi/mtwifi.uc"
 if [ -f "$WIFI_FILE" ]; then
-	#修改WIFI名称
-	sed -i "s/ImmortalWrt/$WRT_SSID/g" $WIFI_FILE
-	#修改WIFI加密
-	sed -i "s/encryption=.*/encryption='psk2+ccmp'/g" $WIFI_FILE
-	#修改WIFI密码
-	sed -i "/set wireless.default_\${dev}.encryption='psk2+ccmp'/a \\\t\t\t\t\t\set wireless.default_\${dev}.key='$WRT_WORD'" $WIFI_FILE
+	#修改WIFI名称与加密方式（同时写入密码）
+	sed -i "s/ImmortalWrt/$WRT_SSID/g; s/\"none\"/\"psk2+ccmp\", \"key\": \"$WRT_WORD\"/" "$WIFI_FILE"
 fi
 
 CFG_FILE="./package/base-files/files/bin/config_generate"
