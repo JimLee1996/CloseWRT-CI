@@ -8,7 +8,7 @@
 
 MT7981 与 MT7986 都位于 `mediatek` 平台的 `filogic` 子平台，设备清单在 `filogic.mk` 里完全混杂（123 台 MT7981、48 台 MT7986）。直觉上它们可以合并为一个 **target**，用一份配置编译出两类设备的固件。
 
-仓库现状已经是两个（`Config/MT7981.txt`、`Config/MT7986.txt`），`CWRT-ALL.yml` 也是两行矩阵。本 ADR 记录这个选择的理由，防止将来被"优化"成一个。
+仓库现状已经是两个 target 目录（`targets/mt7981/`、`targets/mt7986/`），芯片配置也各存一份。本 ADR 记录这个选择的理由，防止将来被"优化"成一个。
 
 ## 决定
 
@@ -32,8 +32,8 @@ MT7981 与 MT7986 是两个独立的 **target**。
 
 | 文件 | 无效行 | 有效行 |
 |---|---|---|
-| `Config/MT7981.txt` | `:286 CONFIG_MTK_CHIP_MT7981=y` | `:300 CONFIG_MTK_FIRST_IF_MT7981=y` |
-| `Config/MT7986.txt` | `:149 CONFIG_MTK_CHIP_MT7986=y` | `:163 CONFIG_MTK_FIRST_IF_MT7986=y` |
+| `targets/mt7981/chip.config` | `:94 CONFIG_MTK_CHIP_MT7981=y` | `:109 CONFIG_MTK_FIRST_IF_MT7981=y` |
+| `targets/mt7986/chip.config` | `:95 CONFIG_MTK_CHIP_MT7986=y` | `:110 CONFIG_MTK_FIRST_IF_MT7986=y` |
 
 两行都保留（无效行不产生副作用，且能提示芯片型号），但**只有 `FIRST_IF` 那行是真正起作用的**。
 

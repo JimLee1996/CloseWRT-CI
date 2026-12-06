@@ -141,8 +141,20 @@ cp -r targets/mt7981 targets/<新名>
 守卫路径不存在时 `FIX` 会跳过并计入"跳过"项，不会报错——所以**必须自己核对**，否则修补会静默失效。
 新源码库特有的修补直接加在这个 target 的脚本里。
 
-**⑦ 不需要改任何 workflow。** 矩阵（`.github/workflows/CWRT-ALL.yml`）与手动触发
-（`WRT-TEST.yml`）各加一行 target 名即可，那只是"让 CI 知道有这个 target"，不是"让 target 能构建"。
+**⑦ 不需要改任何 workflow。** `.github/workflows/CWRT-ALL.yml` 的矩阵里没有任何写死的 target
+名单：`prepare` job 调 `.github/scripts/resolve-targets.sh`，名单来自 `lib/target.sh list`，
+而 `list` 列的就是 `targets/` 下的目录本身。`TARGETS` 输入**留空即全部**，所以新目录建好就
+自动被编到——**一行 workflow 都不用加**，`resolve-targets.sh` 也不用动。
+
+想确认它确实已经进入名单：
+
+```sh
+bash lib/target.sh list        # 新目录应当出现在输出里，一行一个
+```
+
+`.github/workflows/WRT-TEST.yml` 是另一回事：它是手动单 target 的调试入口，`TARGET` 仍是
+手写的 `choice` 选项列表，想在里面直接选到新 target 才需要加一行。那只是调试时顺手，与
+"CI 能不能编到它"无关——漏了这行不影响构建。
 
 最后验证：
 
