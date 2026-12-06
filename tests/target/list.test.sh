@@ -63,6 +63,24 @@ assert_eq "" "$ERR" "list 成功时不应往 stderr 写东西"
 assert_not_contains "$OUT" "targets/" "list 不得输出带 targets/ 前缀的路径"
 assert_not_contains "$OUT" "README" "list 不得把 targets/README.md 当成一个 target"
 
+#---------------- 1b. TARGETS_DIR 的两种"没给"必须等价 ----------------
+#覆盖机制只有一条规则：TARGETS_DIR 有值就用它，没值就用 <仓库根>/targets。
+#而"没给"在真实环境里有两种样子：变量不存在（本地直接跑），以及变量存在但为空串
+#（workflow 的 env: 块把未定义的输入渲染成空串，导出的就是空的）。两者必须走到
+#同一个兜底值，否则 CI 里"没传"会变成一个空路径，而本地跑却正常——这类差异只会在
+#CI 上暴露。用同一个夹具根把三种情形并排比一次。
+EMPTY_VAR_ROOT="$TMP/empty-var-root"
+mkdir -p "$EMPTY_VAR_ROOT/solo"
+run_cli "" list
+UNSET_OUT=$OUT
+run_script "$LIB_TARGET" "TARGETS_DIR=" -- list
+assert_eq "0" "$RC" "TARGETS_DIR 为空串时 list 应当退出 0"$'\n'"$ERR"
+assert_eq "$UNSET_OUT" "$OUT" \
+	"TARGETS_DIR 为空串与未设置应当等价（都回落到 <仓库根>/targets）"
+run_script "$LIB_TARGET" "TARGETS_DIR=$EMPTY_VAR_ROOT" -- list
+assert_eq "solo" "$OUT" \
+	"TARGETS_DIR 有值时应当用它（覆盖机制只有这一条规则）"
+
 #---------------- 2. 顺序与创建顺序无关，且只认目录 ----------------
 #创建顺序刻意与 C 序相反；大小写混排用来把 LC_ALL=C 与语言环境排序区分开
 #（en_US 下 alpha 在 Beta 之前，C 序下大写字母在前）。

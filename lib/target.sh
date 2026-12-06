@@ -37,6 +37,12 @@
 #可覆盖的环境变量：
 #  TARGETS_DIR  target 目录的根，默认 <仓库根>/targets。测试用它指向 tests/fixtures，
 #               这样夹具与真实 target 走同一条代码路径（而不是另一套"测试专用"分支）。
+#               "有值就用、没值就用默认"这条规则只在这里实现一次：下面所有子命令都直接
+#               读 $TARGETS_DIR，不再各自写一遍 ${TARGETS_DIR:-...}。抄第二份的危险不在
+#               重复本身，而在改兜底时只改到其中一处——那时 list 与 load 会对同一个仓库
+#               给出不同的答案，而这种分叉在 CI 上只表现为"矩阵里少了一个 target"。
+#               注意"没给"有两种样子：变量不存在，与变量存在但为空串（workflow 的 env:
+#               块把未定义的输入渲染成空串）。`:-` 两种都兜住。
 
 REPO_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 TARGETS_DIR=${TARGETS_DIR:-$REPO_ROOT/targets}
@@ -252,7 +258,10 @@ _target_read_conf() {
 #  先收集再排序，不写成 `for ... done | sort`：管道的退出码只取最后一条命令，
 #  循环里的失败会被 sort 的 0 掩盖。这里唯一的失败源（根缺失）在循环之前就判掉了。
 target_list() {
-	local root=${TARGETS_DIR:-}
+	#直接用 $TARGETS_DIR：兜底只发生在文件顶部的 ${TARGETS_DIR:-$REPO_ROOT/targets} 一处。
+	#这里再写一次 ${TARGETS_DIR:-} 会变成"同一个默认值有两个来源"——将来改了顶部的兜底
+	#（例如换成从 target.conf 读），list 会安静地继续用另一套规则，而其余子命令已经换了。
+	local root=$TARGETS_DIR
 	local path names=""
 	if [ ! -d "$root" ]; then
 		printf '%s: target 根目录不存在\n' "$(_target_relpath "$root")" >&2
