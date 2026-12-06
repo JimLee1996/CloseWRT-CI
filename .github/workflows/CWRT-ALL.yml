@@ -12,6 +12,10 @@ on:
   #手动编译
   workflow_dispatch:
     inputs:
+      TARGETS:
+        description: '要编译的 target（逗号或空格分隔，留空=全部）。'
+        required: false
+        type: string
       PACKAGE:
         description: '手动调整插件包，多个请用\n符号隔开。'
         required: false
@@ -43,25 +47,52 @@ jobs:
           delete_workflows: true
           workflows_keep_day: 3
 
-  config:
+  #把选择串解析成矩阵用的 JSON 数组。
+  #矩阵不能写死：targets/ 新增目录后必须自动被编到。写死的名单在新增目录后
+  #CI 依然全绿、新 target 静默不编，那是本议题要消灭的失败模式。
+  #名单与白名单的唯一实现在 .github/scripts/resolve-targets.sh，这里只负责搬运。
+  prepare:
     needs: cleanup
-    name: ${{matrix.REPO_INFO.NAME}}
+    runs-on: ubuntu-latest
+    outputs:
+      #一行紧凑 JSON 数组（形如 ["目标一","目标二"]），config 的矩阵直接 fromJSON 它
+      targets: ${{steps.resolve.outputs.targets}}
+    steps:
+      #reusable workflow 里的 checkout 发生在它自己的 job 里，本 job 拿不到，必须自己取
+      - name: Checkout Projects
+        uses: actions/checkout@main
+      - name: Resolve Targets
+        id: resolve
+        env:
+          TARGETS: ${{inputs.TARGETS}}
+        run: |
+          #解析失败时脚本退出 1，本 step 随之失败：不写 targets 就没有矩阵，
+          #config 一个都排不出来——这比"少编一个 target 却仍然全绿"安全
+          if ! JSON=$(bash "$GITHUB_WORKSPACE/.github/scripts/resolve-targets.sh" "$TARGETS"); then
+            #resolver 的 ::error:: 注解走 stdout，被命令替换吃掉了；原样打回去，
+            #否则 CI 日志顶部看不到那条点名注解，只剩一个没头没尾的退出码
+            printf '%s\n' "$JSON"
+            exit 1
+          fi
+          echo "targets=$JSON" >> "$GITHUB_OUTPUT"
+
+  config:
+    #prepare 失败时 config 不得启动：矩阵是它算出来的，没有矩阵就没有构建
+    #cleanup 留在 needs 里是为了保持"先清理旧 release 再编译"的顺序
+    needs: [cleanup, prepare]
+    name: ${{matrix.TARGET}}
     strategy:
       fail-fast: false
       #max-parallel: 4
       matrix:
-        REPO_INFO:
-          # - {NAME: "mt7986", SOURCE: "Yuzhii0718/immortalwrt-mt798x-6.6-padavanonly", BRANCH: "openwrt-24.10-6.6"}
-          - {NAME: "mt7981", SOURCE: "chasey-dev/immortalwrt-mt798x-rebase", BRANCH: "25.12"}
-          - {NAME: "mt7986", SOURCE: "chasey-dev/immortalwrt-mt798x-rebase", BRANCH: "25.12"}
-          # - {NAME: "mt7981", SOURCE: "JimLee1996/immortalwrt-mt798x-6.6", BRANCH: "zhao-7981r128"}
-          # - {NAME: "mt7986", SOURCE: "padavanonly/immortalwrt-mt798x-6.6", BRANCH: "openwrt-24.10-6.6"}
+        #构建目标 = targets/ 下的目录名，由 prepare 现读，不在这里写死
+        TARGET: ${{fromJSON(needs.prepare.outputs.targets)}}
 
     #调用公用编译核心WRT-CORE.yml
     uses: ./.github/workflows/WRT-CORE.yml
     with:
       #构建目标，对应 targets/<name>/ 目录
-      WRT_TARGET: ${{matrix.REPO_INFO.NAME}}
+      WRT_TARGET: ${{matrix.TARGET}}
       #默认主题
       WRT_THEME: bootstrap
       #默认主机名
@@ -74,12 +105,7 @@ jobs:
       WRT_IP: 192.168.2.1
       #默认密码，仅作提示，修改无用
       WRT_PW: 无
-      #源码链接
-      WRT_REPO: https://github.com/${{matrix.REPO_INFO.SOURCE}}.git
-      #源码分支
-      WRT_BRANCH: ${{matrix.REPO_INFO.BRANCH}}
-      #源码名称
-      WRT_SOURCE: ${{matrix.REPO_INFO.SOURCE}}
+      #源码链接/源码分支/源码名称由 target.conf 声明，不再从这里传
       #插件调整
       WRT_PACKAGE: ${{inputs.PACKAGE}}
       #仅输出配置文件
