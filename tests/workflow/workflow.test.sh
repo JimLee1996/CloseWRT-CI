@@ -67,12 +67,11 @@ extract_run_block() {
 	' "$file"
 }
 
-#code_only <文本>
-#去掉整行注释与行尾注释，只留真正会执行的 shell。
-#为什么需要：本仓库的注释会大段引用被禁掉的写法（"绝不重写 feeds.conf"），
-#直接对全文做 assert_not_contains 会被注释自己撞响。
-code_only() {
-	sed -e '/^[[:space:]]*#/d' -e 's/[[:space:]]#.*$//' -e '/^[[:space:]]*$/d' <<< "$1"
+#code_only 现在在 tests/lib/shell.sh 里（与 tests/docs 共用一份，取更严的写法）。
+# shellcheck source=tests/lib/shell.sh
+. "$TESTS_DIR/../lib/shell.sh" || {
+	printf 'not ok - 无法加载 tests/lib/shell.sh\n' >&2
+	exit 1
 }
 
 #---------------- 0. 提取器自检 ----------------
@@ -272,11 +271,11 @@ assert_contains "$(cat "$GITHUB_ENV_FILE")" "WRT_TARGET=mt7986" "mt7986 的 WRT_
 assert_contains "$(cat "$GITHUB_ENV_FILE")" "WRT_PLATFORM=mediatek" "mt7986 的平台同样来自 target.conf"
 
 #2d. 矩阵传参与 target.conf 不一致：只告警、不阻塞
-#target.conf 是源码库声明的权威来源；上游换源是正常操作，阻塞会让发布卡死。
+#target.conf 是源码库声明的权威来源；源码库换源是正常操作，阻塞会让发布卡死。
 run_init_step WRT_TARGET=mt7981 \
 	WRT_REPO="https://github.com/someone-else/another-tree.git" \
 	WRT_BRANCH="openwrt-24.10"
-assert_eq "0" "$INIT_RC" "矩阵与 target.conf 不一致时不应阻塞（上游换源是正常操作）"$'\n'"$INIT_OUT"
+assert_eq "0" "$INIT_RC" "矩阵与 target.conf 不一致时不应阻塞（源码库换源是正常操作）"$'\n'"$INIT_OUT"
 assert_contains "$INIT_OUT" "::warning::" "不一致时必须发出 ::warning::"
 assert_contains "$INIT_OUT" "WRT_REPO" "不一致的告警应当点名 WRT_REPO"
 assert_contains "$INIT_OUT" "WRT_BRANCH" "不一致的告警应当点名 WRT_BRANCH"
@@ -316,7 +315,7 @@ if [ -z "$SETTINGS_BLOCK" ]; then
 fi
 
 #3b. 必须用 render 生成 .config，且用 >> 追加
-#不用管道/tee：Actions 的 shell 带 pipefail，下游提前退出会让上游收到 SIGPIPE(141)，
+#不用管道/tee：Actions 的 shell 带 pipefail，下游提前退出会让写端收到 SIGPIPE(141)，
 #整个 step 被判失败——一个"写配置文件"的步骤不该有这种失败模式。
 assert_contains "$SETTINGS_BLOCK" 'lib/target.sh" render "$WRT_TARGET" >> .config' \
 	'Custom Settings 应当用 lib/target.sh render 生成 .config'
@@ -372,12 +371,12 @@ fi
 assert_not_contains "$CLONE_BLOCK" 'exit 0' 'Clone Code 不应以 exit 0 提前结束'
 
 #---------------- 5. feeds 原样保留 ----------------
-#feeds.conf 一旦被重写，上游带的闭源驱动 feeds 会静默消失，编译却依然成功。
+#feeds.conf 一旦被重写，源码库自带的闭源驱动 feeds 会静默消失，编译却依然成功。
 FEEDS_BLOCK=$(extract_run_block "$CORE" "Update Feeds")
 assert_contains "$FEEDS_BLOCK" './scripts/feeds update -a' 'Update Feeds 应当保留 feeds update -a'
 assert_contains "$FEEDS_BLOCK" './scripts/feeds install -a' 'Update Feeds 应当保留 feeds install -a'
-assert_not_contains "$(code_only "$FEEDS_BLOCK")" 'feeds.conf' 'Update Feeds 不得重写 feeds.conf'
-assert_not_contains "$(code_only "$FEEDS_BLOCK")" '>>' 'Update Feeds 不得追加写 feeds 配置'
+assert_not_contains "$(code_only <<< "$FEEDS_BLOCK")" 'feeds.conf' 'Update Feeds 不得重写 feeds.conf'
+assert_not_contains "$(code_only <<< "$FEEDS_BLOCK")" '>>' 'Update Feeds 不得追加写 feeds 配置'
 
 #---------------- 6. 产物命名只换变量语义，格式不变 ----------------
 #发布标签/配置文件名的格式是外部契约（旧版本靠它比对），只能换里面的变量。

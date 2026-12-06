@@ -108,7 +108,7 @@ jobs:
           WRT_SUBTARGET="$TARGET_SUBTARGET"
 
           # 矩阵传参（WRT_REPO/WRT_BRANCH）与 target.conf 声明应当一致，不一致只告警不阻塞：
-          # 上游换源/换分支是正常操作，阻塞会让发布卡死。真正的来源以实际克隆用的
+          # 源码库换源/换分支是正常操作，阻塞会让发布卡死。真正的来源以实际克隆用的
           # WRT_REPO/WRT_BRANCH 为准，这里的告警只是把"声明落后于矩阵"显式暴露出来。
           WRT_DECL_REPO=${WRT_REPO:-}
           WRT_DECL_REPO=${WRT_DECL_REPO#https://github.com/}
@@ -199,7 +199,7 @@ jobs:
           cd ./wrt/
 
           # 保持原样：绝不重写 feeds.conf。
-          # 上游的 feeds.conf.default 里带着闭源驱动 feeds（pon_drivers / pon_userspace），
+          # 源码库的 feeds.conf.default 里带着闭源驱动 feeds（pon_drivers / pon_userspace），
           # 用一份自写的 feeds.conf 覆盖它，会让这些包直接从编译里消失——而编译依然成功，
           # 于是错误看起来是绿色的。改 feeds 的事属于 pre-config.sh（它跑在本 step 之后）。
           ./scripts/feeds update -a
@@ -227,7 +227,7 @@ jobs:
           # 也不再按名字猜"这是不是测试配置"——有没有设备、有哪些设备都写在声明里。
           #
           # 用 >> 而不是 | tee：GitHub Actions 的 shell 带 pipefail，下游一旦提前退出，
-          # 上游会收到 SIGPIPE(141) 并把整个 step 判失败。
+          # 写端（管道左侧的命令）会收到 SIGPIPE(141) 并把整个 step 判失败。
           bash "$GITHUB_WORKSPACE/lib/target.sh" render "$WRT_TARGET" >> .config
 
           # 配置后调用点：targets/<name>/scripts/post-config.sh（源码改写 + 修补，须在 make defconfig 之前）

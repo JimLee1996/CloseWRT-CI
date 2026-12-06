@@ -49,18 +49,10 @@ OUT=""
 ERR=""
 RC=0
 
-run_cli() {
-	local root=${1:-}
-	shift
-	local out_file="$TMP/stdout" err_file="$TMP/stderr"
-	RC=0
-	if [ -n "$root" ]; then
-		TARGETS_DIR="$root" bash "$LIB_TARGET" "$@" > "$out_file" 2> "$err_file" || RC=$?
-	else
-		bash "$LIB_TARGET" "$@" > "$out_file" 2> "$err_file" || RC=$?
-	fi
-	OUT=$(cat "$out_file")
-	ERR=$(cat "$err_file")
+# shellcheck source=tests/lib/cli.sh
+. "$TESTS_DIR/../lib/cli.sh" || {
+	printf 'not ok - 无法加载 tests/lib/cli.sh\n' >&2
+	exit 1
 }
 
 #把某个 target 的 render 输出落盘，后面按行切片比较
@@ -230,6 +222,20 @@ run_cli tests/fixtures render empty-devices
 assert_eq "0" "$RC" "devices.txt 为空时 render 仍应退出 0"
 assert_eq "" "$(printf '%s\n' "$OUT" | grep '^CONFIG_TARGET_DEVICE_' || true)" \
 	"空清单时不应输出任何设备声明"
+
+#---------------- 8b. devices.txt 完全不存在：声明不完整，阻塞 ----------------
+#这是本文件最要紧的一条：devices.txt 是设备的唯一真相来源，文件**不存在**意味着
+#这个 target 的声明没写完。旧实现把它当成"空清单"静默放过，于是 render 退出 0、
+#零设备行、stderr 空——产出一份「全绿但零设备」的固件，编译却是绿的。
+#
+#与第 8 条的区别必须保持：文件**存在但只有注释**是合法的「暂时不产出」声明，
+#那条路径必须继续退出 0。两者不能一起改成失败。
+run_cli tests/fixtures render missing-devices
+assert_eq "1" "$RC" "devices.txt 不存在时 render 应当退出 1（声明不完整）"
+assert_contains "$ERR" "devices.txt" "devices.txt 缺失的错误信息必须点名 devices.txt"
+assert_contains "$ERR" "tests/fixtures/missing-devices/devices.txt" \
+	"devices.txt 缺失的错误信息必须包含缺失文件的路径"
+assert_eq "" "$OUT" "devices.txt 缺失时不应输出半份配置"
 
 #---------------- 9. 目录不存在 / 用法错误 ----------------
 run_cli tests/fixtures render no-such-target

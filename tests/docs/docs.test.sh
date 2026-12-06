@@ -32,12 +32,11 @@ TMP=$(mktemp -d) || {
 }
 trap 'rm -rf "$TMP"' EXIT
 
-#code_only <文件>
-#去掉整行注释与行尾注释，只留真正会执行的 shell。
-#和 tests/workflow/workflow.test.sh 里的同名函数同一个理由：本仓库的注释会大段引用
-#被删掉的旧路径（"原 Scripts/Handles.sh:66-110"），全文 grep 会被注释自己撞响。
-code_only() {
-	sed -e '/^[[:space:]]*#/d' -e 's/[[:space:]][[:space:]]*#.*$//' -e '/^[[:space:]]*$/d' -- "$1"
+#code_only 现在在 tests/lib/shell.sh 里（与 tests/workflow 共用一份，取更严的写法）。
+# shellcheck source=tests/lib/shell.sh
+. "$TESTS_DIR/../lib/shell.sh" || {
+	printf 'not ok - 无法加载 tests/lib/shell.sh\n' >&2
+	exit 1
 }
 
 #---------------- 1. 旧结构确实删掉了 ----------------
@@ -65,12 +64,35 @@ collect_build_files() {
 }
 
 DANGLING=""
-for file in $(collect_build_files); do
+BUILD_FILES=$(collect_build_files)
+
+#扫描集自检：一个文件都没扫到时，上面的 DANGLING 恒为空、断言恒真——
+#这个测试会变成一句永远成立的空话（把 .github/ lib/ targets/ 下的构建文件全删光，
+#它照样 exit 0）。tests/run.sh 对"一个用例都没发现"有显式保护，这里补上对称的一条。
+BUILD_FILE_COUNT=$(printf '%s\n' "$BUILD_FILES" | grep -c . || true)
+if [ "$BUILD_FILE_COUNT" -eq 0 ]; then
+	printf '# 断言失败：构建路径扫描集为空——collect_build_files 一个文件都没扫到\n' >&2
+	printf '#   .github/、lib/、targets/ 下应当有 *.yml/*.sh/*.conf/*.config/*.txt\n' >&2
+	printf '#   扫描集为空时"不再引用旧目录"这条断言恒真，测不出任何东西\n' >&2
+	exit 1
+fi
+
+#非空还不够：find 的 -name 写错时只会扫到寥寥几个文件，同样让断言大面积失效。
+#所以要求三类扩展名都至少有一个——构建路径同时由 workflow(yml)、脚本(sh)、配置(config) 组成。
+for ext in yml sh config; do
+	if ! printf '%s\n' "$BUILD_FILES" | grep -q "\.$ext\$"; then
+		printf '# 断言失败：构建路径扫描集里没有任何 *.%s 文件\n' "$ext" >&2
+		printf '#   扫描到 %s 个文件，说明 collect_build_files 的 find 条件写漏了\n' "$BUILD_FILE_COUNT" >&2
+		exit 1
+	fi
+done
+
+for file in $BUILD_FILES; do
 	rel=${file#"$REPO_ROOT"/}
 	#设备清单与配置是纯数据，不做 shell 注释剥离（# 开头就是注释，同样该忽略）
 	case $rel in
 		*.sh | *.yml)
-			body=$(code_only "$file")
+			body=$(code_only < "$file")
 			;;
 		*)
 			body=$(sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' -- "$file")
@@ -103,35 +125,143 @@ README_TEXT=$(cat "$TARGETS_README")
 
 #七个章节：读者要能按顺序找到"结构 / 加设备 / 加 target / 坑 / 为什么重复 / 验证"
 SECTION_COUNT=$(grep -c '^## ' "$TARGETS_README" || true)
-assert_eq "7" "$SECTION_COUNT" 'targets/README.md 应当有 7 个二级章节'
+assert_eq "9" "$SECTION_COUNT" 'targets/README.md 应当有 9 个二级章节'
+
+#readme_section <标题前缀>：抽出 `## <前缀>...` 到下一个 `## ` 之间的正文。
+#只按 `## ` 切分（`### ` 与 `#### ` 都属于同一节的正文），标题行本身也去掉。
+readme_section() {
+	local want=$1
+	local depth=0
+	while [ "${want:$depth:1}" = "#" ]; do
+		depth=$((depth + 1))
+	done
+	#BSD awk（macOS 自带）不认 `--` 选项终止符，路径前不能加
+	awk -v want="$want" -v depth="$depth" '
+		#起始行：整行以 want 开头。标题行本身也收进来——它属于这一节，
+		#而且"坑二：CONFIG_WARP_VERSION 与 CONFIG_WARP_CHIPSET 必须硬编码"这种标题
+		#正是把符号名写清楚的地方。
+		!found && index($0, want) == 1 { found = 1; print; next }
+		found {
+			#遇到同级或更高级的标题就结束；更深的子标题跳过但不计入正文
+			if (match($0, /^#+/)) {
+				if (RLENGTH <= depth) exit
+				next
+			}
+			print
+		}
+	' "$TARGETS_README"
+}
+
+#substantive_lines：非空非标题行数。掏空一节只留几个关键词时，这个数会掉下来。
+substantive_lines() {
+	printf '%s\n' "$1" | grep -c '[^[:space:]]' || true
+}
+
+#---------------- 3b. 三个坑必须是"有解释的段落"，不是关键词 ----------------
+#关键词断言挡不住"掏空"：把坑一整节删掉只留一行「这一节待补充（prompt）。」，
+#三个关键词仍然各命中一次，测试照样绿。所以每条坑要求三件事同时成立：
+#  1. 两个符号**同时**出现在同一节里（不是散落在文件各处）
+#  2. 该节出现解释性词句（为什么/后果），而不只是符号名
+#  3. 该节有足够多的实质内容行
+#阈值取 5 是保守的：现有坑一/坑二/坑三的实质行数都在 10 行以上，
+#将来正常改写的余量很大；而"只剩一行占位符"必然掉到 1。
 
 #坑一：无效的 MTK_CHIP 与真正生效的 MTK_FIRST_IF 都要点名，并说明两行都要留
-assert_contains "$README_TEXT" "CONFIG_MTK_CHIP_MT7981" \
-	'targets/README.md 应当点名无效写法 CONFIG_MTK_CHIP_MT7981'
-assert_contains "$README_TEXT" "CONFIG_MTK_FIRST_IF_MT7981" \
-	'targets/README.md 应当点名真正生效的 CONFIG_MTK_FIRST_IF_MT7981'
-assert_contains "$README_TEXT" "prompt" \
-	'targets/README.md 应当解释 MTK_CHIP 为什么无效（无 prompt 的裸 bool）'
+PIT1=$(readme_section "### 坑一")
+assert_contains "$PIT1" "CONFIG_MTK_CHIP_MT7981" \
+	'targets/README.md 坑一应当点名无效写法 CONFIG_MTK_CHIP_MT7981'
+assert_contains "$PIT1" "CONFIG_MTK_FIRST_IF_MT7981" \
+	'targets/README.md 坑一应当点名真正生效的 CONFIG_MTK_FIRST_IF_MT7981'
+assert_contains "$PIT1" "prompt" \
+	'targets/README.md 坑一应当解释 MTK_CHIP 为什么无效（无 prompt 的裸 bool）'
+assert_contains "$PIT1" "两行都必须保留" \
+	'targets/README.md 坑一应当说明两行都要留（删掉无效那行会误导后来的人）'
+PIT1_LINES=$(substantive_lines "$PIT1")
+if [ "$PIT1_LINES" -lt 5 ]; then
+	printf '# 断言失败：坑一只有 %s 行实质内容，应当至少 5 行（关键词堆砌不算解释）\n' \
+		"$PIT1_LINES" >&2
+	exit 1
+fi
 
 #坑二：WARP 的两个符号必须显式写死，并说清不写的后果
-assert_contains "$README_TEXT" "CONFIG_WARP_VERSION" \
-	'targets/README.md 应当点名 CONFIG_WARP_VERSION'
-assert_contains "$README_TEXT" "CONFIG_WARP_CHIPSET" \
-	'targets/README.md 应当点名 CONFIG_WARP_CHIPSET'
-assert_contains "$README_TEXT" "mt7988" \
-	'targets/README.md 应当说明 WARP_CHIPSET 的兜底值是 mt7988（一台毫不相干的机器）'
+PIT2=$(readme_section "### 坑二")
+assert_contains "$PIT2" "CONFIG_WARP_VERSION" \
+	'targets/README.md 坑二应当点名 CONFIG_WARP_VERSION'
+assert_contains "$PIT2" "CONFIG_WARP_CHIPSET" \
+	'targets/README.md 坑二应当点名 CONFIG_WARP_CHIPSET'
+assert_contains "$PIT2" "mt7988" \
+	'targets/README.md 坑二应当说明 WARP_CHIPSET 的兜底值是 mt7988（一台毫不相干的机器）'
+assert_contains "$PIT2" "range 1 3" \
+	'targets/README.md 坑二应当引用 WARP_VERSION 的 range 1 3（说明兜底值落到下界）'
+PIT2_LINES=$(substantive_lines "$PIT2")
+if [ "$PIT2_LINES" -lt 5 ]; then
+	printf '# 断言失败：坑二只有 %s 行实质内容，应当至少 5 行（关键词堆砌不算解释）\n' \
+		"$PIT2_LINES" >&2
+	exit 1
+fi
 
 #坑三：子平台不能省略，理由要落到 SUBTARGETS 的第一项
-assert_contains "$README_TEXT" "SUBTARGETS" \
-	'targets/README.md 应当用 SUBTARGETS 解释省略子平台的后果'
-assert_contains "$README_TEXT" "第一个子平台" \
-	'targets/README.md 应当说明省略子平台会静默落到第一个子平台'
+PIT3=$(readme_section "### 坑三")
+assert_contains "$PIT3" "SUBTARGETS" \
+	'targets/README.md 坑三应当用 SUBTARGETS 解释省略子平台的后果'
+assert_contains "$PIT3" "第一个子平台" \
+	'targets/README.md 坑三应当说明省略子平台会静默落到第一个子平台'
+#具体的子平台名让"落到第一项"这句话有据可查，而不是一句抽象警告
+if ! printf '%s\n' "$PIT3" | grep -q -e 'en7523' -e 'an7581'; then
+	printf '# 断言失败：坑三应当点名具体子平台（en7523 或 an7581），否则"落到第一项"无从核对\n' >&2
+	exit 1
+fi
+PIT3_LINES=$(substantive_lines "$PIT3")
+if [ "$PIT3_LINES" -lt 5 ]; then
+	printf '# 断言失败：坑三只有 %s 行实质内容，应当至少 5 行（关键词堆砌不算解释）\n' \
+		"$PIT3_LINES" >&2
+	exit 1
+fi
+
+#每一节都要有实质内容：只留标题的"空壳章节"同样会骗过 `## ` 计数。
+#单独查"三个坑"之外的节——加 target、为什么重复、本地验证这几节是操作依据，
+#掏空它们比掏空坑更隐蔽（坑有上面那些符号断言兜着）。
+for heading in "## 1." "## 2." "## 3." "## 4." "## 5." "## 6." "## 7." "## 8." "## 9."; do
+	section=$(readme_section "$heading")
+	lines=$(substantive_lines "$section")
+	if [ "$lines" -lt 3 ]; then
+		printf '# 断言失败：targets/README.md 的 %s 节只有 %s 行实质内容，应当至少 3 行\n' \
+			"$heading" "$lines" >&2
+		exit 1
+	fi
+done
 
 #还要说明"重复是刻意的"和"怎么本地验证"——这两节是新增 target 时的操作依据
 assert_contains "$README_TEXT" "ADR-0003" \
 	'targets/README.md 应当链到 ADR-0003 解释刻意的重复'
 assert_contains "$README_TEXT" "bash tests/run.sh" \
 	'targets/README.md 应当给出本地验证入口 bash tests/run.sh'
+
+#---------------- 3c. 失败处理分层必须是诚实的 ----------------
+#规格里的三层只有两层实现了，check 也只在本地跑。README 若含糊其辞，读者会以为
+#"CI 绿了 = 产物齐了"。这两条断言锁住那两句实话，防止后续编辑把它们顺手删掉。
+FAIL_SECTION=$(readme_section "## 6. 失败处理分层")
+assert_contains "$FAIL_SECTION" "尚未实现" \
+	'失败处理分层一节必须写明第三层（产物缺必需的包）尚未实现'
+assert_contains "$FAIL_SECTION" "WRT_LIST" \
+	'失败处理分层一节必须点出 WRT_LIST 只写进发版说明（第三层无防线的具体依据）'
+assert_contains "$FAIL_SECTION" "CI 不调用" \
+	'失败处理分层一节必须写明 check 只在本地使用、CI 不调用它'
+
+#而"check 不在 CI 里"这句话必须与事实一致：.github/ 下真的不该出现 check 调用。
+#反过来说，将来若有人把 check 接进 CI，这条会红——那时改 README 的措辞才是对的。
+CHECK_IN_CI=$(grep -rn 'target.sh check\|target\.sh" check' "$REPO_ROOT/.github" 2> /dev/null || true)
+assert_eq "" "$CHECK_IN_CI" \
+	'.github/ 里不应调用 lib/target.sh check（README 声称它只在本地使用，两处必须一致）'
+
+#feeds 一节必须写清"覆盖会让包静默消失"这个后果，而不只是"不要碰"
+FEEDS_SECTION=$(readme_section "## 7. feeds")
+assert_contains "$FEEDS_SECTION" "feeds.conf.default" \
+	'feeds 一节应当点名 feeds.conf.default'
+assert_contains "$FEEDS_SECTION" "pon_drivers" \
+	'feeds 一节应当点名会被静默丢掉的闭源驱动 feeds（pon_drivers）'
+assert_contains "$FEEDS_SECTION" "pre-config.sh" \
+	'feeds 一节应当指出改 feeds 的唯一入口是 target 自己的 pre-config.sh'
 
 #---------------- 4. ADR 链完整 ----------------
 ADR_DIR="$REPO_ROOT/docs/adr"

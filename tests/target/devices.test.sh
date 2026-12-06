@@ -34,18 +34,10 @@ OUT=""
 ERR=""
 RC=0
 
-run_cli() {
-	local root=${1:-}
-	shift
-	local out_file="$TMP/stdout" err_file="$TMP/stderr"
-	RC=0
-	if [ -n "$root" ]; then
-		TARGETS_DIR="$root" bash "$LIB_TARGET" "$@" > "$out_file" 2> "$err_file" || RC=$?
-	else
-		bash "$LIB_TARGET" "$@" > "$out_file" 2> "$err_file" || RC=$?
-	fi
-	OUT=$(cat "$out_file")
-	ERR=$(cat "$err_file")
+# shellcheck source=tests/lib/cli.sh
+. "$TESTS_DIR/../lib/cli.sh" || {
+	printf 'not ok - 无法加载 tests/lib/cli.sh\n' >&2
+	exit 1
 }
 
 #---------------- 1. 真实 target：只有裸设备名，没有注释、没有前缀 ----------------
@@ -64,7 +56,7 @@ assert_not_contains "$OUT" "DEVICE_" "devices 不得输出带前缀的完整符�
 
 #---------------- 3. 脏空白：注释带前导空白、行尾空白要剥掉 ----------------
 #行尾空白必须去掉：设备名会直接拼进 CONFIG_..._DEVICE_<名字>=y，尾随空格会造出
-#一个上游根本不存在的符号，而且这个错误只在构建时才暴露。
+#一个源码库里根本不存在的符号，而且这个错误只在构建时才暴露。
 run_cli tests/fixtures devices whitespace-devices
 assert_eq "0" "$RC" "devices 对带空白形态的清单应当退出 0"
 assert_eq "$(printf '%s\n%s' 'first_device' 'second_device')" "$OUT" \
@@ -75,6 +67,16 @@ assert_eq "$(printf '%s\n%s' 'first_device' 'second_device')" "$OUT" \
 run_cli tests/fixtures devices empty-devices
 assert_eq "0" "$RC" "devices.txt 只有注释时应当退出 0（不算错）"
 assert_eq "" "$OUT" "devices.txt 只有注释时应当什么都不打印"
+
+#---------------- 4b. devices.txt 完全不存在：退出码 1，信息里点名文件 ----------------
+#文件不存在 ≠ 声明了空清单。前者是声明没写完（阻塞），后者是合法的「暂时不产出」。
+#旧实现把两者混为一谈，于是「设备清单忘了提交」表现为"这个 target 零设备"，全绿。
+run_cli tests/fixtures devices missing-devices
+assert_eq "1" "$RC" "devices.txt 不存在时 devices 应当退出 1（声明不完整）"
+assert_contains "$ERR" "devices.txt" "devices.txt 缺失的错误信息必须点名 devices.txt"
+assert_contains "$ERR" "tests/fixtures/missing-devices/devices.txt" \
+	"devices.txt 缺失的错误信息必须包含缺失文件的路径"
+assert_eq "" "$OUT" "devices.txt 不存在时不应输出任何设备名"
 
 #---------------- 5. 目录不存在：退出码 1，信息里带路径 ----------------
 run_cli tests/fixtures devices no-such-target

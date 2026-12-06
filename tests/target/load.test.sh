@@ -41,18 +41,10 @@ RC=0
 #run_cli <TARGETS_DIR 或空> <参数...>
 #把 stdout / stderr / 退出码分别收起来，后面的断言各取所需。
 #退出码必须在当前 shell 里取，不能包进 $( ) 之后再问，否则拿到的是命令替换的退出码。
-run_cli() {
-	local root=${1:-}
-	shift
-	local out_file="$TMP/stdout" err_file="$TMP/stderr"
-	RC=0
-	if [ -n "$root" ]; then
-		TARGETS_DIR="$root" bash "$LIB_TARGET" "$@" > "$out_file" 2> "$err_file" || RC=$?
-	else
-		bash "$LIB_TARGET" "$@" > "$out_file" 2> "$err_file" || RC=$?
-	fi
-	OUT=$(cat "$out_file")
-	ERR=$(cat "$err_file")
+# shellcheck source=tests/lib/cli.sh
+. "$TESTS_DIR/../lib/cli.sh" || {
+	printf 'not ok - 无法加载 tests/lib/cli.sh\n' >&2
+	exit 1
 }
 
 #---------------- 1. 成功路径：四个键按固定顺序原样读出 ----------------
