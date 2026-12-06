@@ -67,6 +67,32 @@ extract_run_block() {
 	' "$file"
 }
 
+#extract_job <workflow 文件> <job id>
+#打印 `  <id>:` 到下一个同级 job 之间的正文（含 job 头那一行）。
+#放在这里而不是第一次用到的地方：下面的 extract_needs 与好几段断言都靠它，
+#定义在中途会让"它到底适用于哪些文件"变得靠猜。
+extract_job() {
+	awk -v id="$2" '
+		$0 == "  " id ":" { found = 1; print; next }
+		found && /^  [A-Za-z_][A-Za-z0-9_-]*:[[:space:]]*$/ { exit }
+		found { print }
+	' "$1"
+}
+
+#extract_needs：从 **stdin** 读一个 job 的正文，打印它的 needs 块。
+#needs 决定"上游失败时这个 job 会不会启动"，所以它在两处都要断言（config 与 prepare）。
+#两处曾经各抄一份同样的 awk——那种重复的危险不在字数，而在分叉：job 的缩进或写法一变，
+#只会有一处被改到，另一处安静地返回空串，而"空串"在两个调用点都被当成"缺少 needs"
+#报错，看起来像是 workflow 的问题。抽成一份，两个调用点就不会给出不同答案。
+#读 stdin 而不是接 job 名：调用方手里已经有 job 正文了，再按名字取一遍等于重复解析。
+extract_needs() {
+	awk '
+		/^    needs:/ { found = 1; print; next }
+		found && /^    [A-Za-z_]+:/ { exit }
+		found { print }
+	'
+}
+
 #code_only 现在在 tests/lib/shell.sh 里（与 tests/docs 共用一份，取更严的写法）。
 # shellcheck source=tests/lib/shell.sh
 . "$TESTS_DIR/../lib/shell.sh" || {
@@ -131,20 +157,24 @@ fi
 assert_contains "$TARGETS_INPUT" 'required: false' \
 	'TARGETS 必须是可选输入：留空表示全部 target'
 
+#1d2. 输入框的说明必须交代"只有空白/逗号会被拒绝"
+#resolver 的规则是：**零长度**才算留空=全部，`"   "` 与 `","` 一律报错退出 1。
+#这条规则在 CI 里的唯一提示就是输入框那一行 description——填的人在网页上看到的就是它。
+#说明里只写"留空=全部"时，"填几个空格算不算留空"只能靠试；而试错的代价是一次失败的
+#workflow。断言措辞用"空白"与"逗号"两个关键词，而不是整句字面量：
+#句式可以改，这两件事不能不说。
+assert_contains "$TARGETS_INPUT" '空白' \
+	'TARGETS 的说明应当指出只有空白不算留空（否则用户以为空格等于全编）'
+assert_contains "$TARGETS_INPUT" '逗号' \
+	'TARGETS 的说明应当指出只有逗号会被拒绝（解析结果为空即报错）'
+assert_contains "$TARGETS_INPUT" '留空=全部' \
+	'TARGETS 的说明仍须保留"留空=全部"这条主用法'
+
 #1e. 矩阵来自 prepare 的解析结果，不再是写死的行
 #写死一行矩阵就是又抄了一份 target 名单：targets/ 新增目录后必须回来改文件，
 #漏改时 CI 全绿、新 target 静默不编——这正是本议题要消灭的失败模式。
 #所以这里不只断言"有 prepare 这个词"，而是钉住矩阵的取值表达式，
 #并反过来证明文件里**没有任何一个** target 名。
-extract_job() {
-	#extract_job <workflow 文件> <job id>：打印 `  <id>:` 到下一个同级 job 之间的正文。
-	awk -v id="$2" '
-		$0 == "  " id ":" { found = 1; print; next }
-		found && /^  [A-Za-z_][A-Za-z0-9_-]*:[[:space:]]*$/ { exit }
-		found { print }
-	' "$1"
-}
-
 CONFIG_JOB=$(extract_job "$ALL" config)
 if [ -z "$CONFIG_JOB" ]; then
 	printf 'not ok - 提取器没能从 CWRT-ALL.yml 取出 config job\n' >&2
@@ -189,11 +219,7 @@ fi
 
 #needs 决定"prepare 失败时 config 不启动"。cleanup 留在里面是为了保持
 #先清理旧 release 再编译的顺序，而不是因为 prepare 依赖它。
-CONFIG_NEEDS=$(printf '%s\n' "$CONFIG_JOB" | awk '
-	/^    needs:/ { found = 1; print; next }
-	found && /^    [A-Za-z_]+:/ { exit }
-	found { print }
-')
+CONFIG_NEEDS=$(printf '%s\n' "$CONFIG_JOB" | extract_needs)
 if [ -z "$CONFIG_NEEDS" ]; then
 	printf 'not ok - config 缺少 needs\n' >&2
 	exit 1
@@ -257,11 +283,7 @@ if hits=$(printf '%s\n' "$PREPARE_JOB" | grep -n '^    if:'); then
 fi
 
 #prepare 排在 cleanup 之后：先删旧 release 再编译，顺序不能反。
-PREPARE_NEEDS=$(printf '%s\n' "$PREPARE_JOB" | awk '
-	/^    needs:/ { found = 1; print; next }
-	found && /^    [A-Za-z_]+:/ { exit }
-	found { print }
-')
+PREPARE_NEEDS=$(printf '%s\n' "$PREPARE_JOB" | extract_needs)
 if [ -z "$PREPARE_NEEDS" ]; then
 	printf 'not ok - prepare 缺少 needs（应当在 cleanup 之后运行）\n' >&2
 	exit 1
@@ -647,6 +669,49 @@ run_init_step WRT_TARGET=mt7981 \
 assert_eq "0" "$INIT_RC" "两者矛盾时不应阻塞"$'\n'"$INIT_OUT"
 assert_contains "$(cat "$GITHUB_ENV_FILE")" "WRT_INFO=someone-else" \
 	'两者矛盾时 WRT_INFO 必须跟随真正被克隆的 WRT_REPO，而不是 WRT_SOURCE 标签'
+
+#2l. WRT_SOURCE 被 WRT_REPO 覆盖时必须告警，且点名两个值
+#§2k 钉住了"谁赢"，这里钉住"别静默"：WRT_SOURCE 只是个标签，WRT_REPO 才是 git 真的会去
+#拉的东西，所以让克隆地址赢是对的；但赢的方式不能是把用户填的值悄悄丢掉——那样产物名与
+#用户预期不符时，CI 日志里找不到任何线索。告警必须同时写出被忽略的值与生效的值，
+#否则读者不知道该改哪一个。
+run_init_step WRT_TARGET=mt7981 \
+	WRT_REPO="https://github.com/someone-else/another-tree.git" \
+	WRT_SOURCE="chasey-dev/immortalwrt-mt798x-rebase"
+assert_eq "0" "$INIT_RC" "WRT_SOURCE 与 WRT_REPO 矛盾时不应阻塞"$'\n'"$INIT_OUT"
+assert_contains "$INIT_OUT" "::warning::" '显式传入的 WRT_SOURCE 被忽略时必须发出 ::warning::'
+assert_contains "$INIT_OUT" "WRT_SOURCE=chasey-dev/immortalwrt-mt798x-rebase" \
+	'告警必须点名被忽略的 WRT_SOURCE 传入值（否则用户不知道自己填的那个去哪了）'
+assert_contains "$INIT_OUT" "someone-else/another-tree" \
+	'告警必须点名实际生效的来源（由 WRT_REPO 推出），否则不知道该改哪一个'
+#只有真的传了值才比：没传 WRT_SOURCE 时"标签与地址不一致"这件事不存在
+run_init_step WRT_TARGET=mt7981 \
+	WRT_REPO="https://github.com/someone-else/another-tree.git" \
+	WRT_SOURCE=
+assert_not_contains "$INIT_OUT" "WRT_SOURCE=" \
+	'没传 WRT_SOURCE 时不应出现"WRT_SOURCE 与 WRT_REPO 不一致"的告警'
+
+#2m. 四种克隆地址写法归一化成同一个 owner/repo
+#来源标签是从克隆地址推出来的，而地址有四种常见写法（https/http/ssh/带不带 .git）。
+#这条是"把重复的归一化链抽成一个函数"的 characterization：抽取前后行为必须逐字一致，
+#所以四种写法在这里都被钉住——抽错了会立刻红，而不是等某次 CI 用 ssh 地址时才发现
+#WRT_INFO 变成了 git@github.com:chasey-dev。
+#地址一律取 target.conf 声明的那个来源：这样"与声明一致"也一并钉住，
+#任何归一化漏掉的分支都会同时让 WRT_SOURCE 与告警两条断言红。
+for repo in \
+	"https://github.com/$UNIQ_SOURCES.git" \
+	"http://github.com/$UNIQ_SOURCES" \
+	"git@github.com:$UNIQ_SOURCES.git" \
+	"https://github.com/$UNIQ_SOURCES"; do
+	run_init_step WRT_TARGET=mt7981 WRT_REPO="$repo" WRT_SOURCE=
+	assert_eq "0" "$INIT_RC" "克隆地址 $repo 应当被接受"$'\n'"$INIT_OUT"
+	assert_contains "$(cat "$GITHUB_ENV_FILE")" "WRT_SOURCE=$UNIQ_SOURCES" \
+		"克隆地址 $repo 应当归一化成 owner/repo"
+	assert_contains "$(cat "$GITHUB_ENV_FILE")" "WRT_INFO=${UNIQ_SOURCES%%/*}" \
+		"克隆地址 $repo 的 WRT_INFO 应当取 owner 部分"
+	assert_not_contains "$INIT_OUT" "::warning::" \
+		"克隆地址 $repo 与 target.conf 一致时不应当告警"
+done
 
 #---------------- 3. 配置组装：由声明渲染，不再拼 Config/ 文件 ----------------
 #旧实现从 ./Config/<名字>.txt 里 grep 出平台、再 cat 两份 txt 拼 .config。

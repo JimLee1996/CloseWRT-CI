@@ -304,13 +304,13 @@ assert_contains "$(cat "$ADR_DIR/0002-one-target-per-chip.md")" "ADR-0004" \
 	'ADR-0002 应当前向引用 ADR-0004'
 
 #背景那句"CWRT-ALL.yml 也是两行矩阵"描述的是一个已经不存在的东西：矩阵改为运行时
-#从 targets/ 目录算出，行数取决于有几个 target 目录。断言它不依赖矩阵的具体形态，
-#而不是断言某个替代措辞——否则下一次矩阵实现变化又要改一遍 ADR。
+#从 targets/ 目录算出，行数取决于有几个 target 目录。所以断言的是"不得再声称矩阵行数"，
+#而不是"必须改说某个替代措辞"——后者会把一句中文散文钉成契约：
+#把"两个 target 目录"改成"两个构建目标目录"这种**语义完全不变**的改写也会红，
+#而它挡不住任何真实的回归。下一次矩阵实现变化时，能红的只有前一条。
 ADR2=$(cat "$ADR_DIR/0002-one-target-per-chip.md")
 assert_not_contains "$ADR2" "两行矩阵" \
 	'ADR-0002 不应再声称 CWRT-ALL.yml 是"两行矩阵"（矩阵行数由 targets/ 目录决定）'
-assert_contains "$ADR2" "两个 target" \
-	'ADR-0002 的背景应当用"仓库现状是两个 target"这类不依赖矩阵形态的说法'
 
 #ADR-0003 必须点出缓解手段是那条测试断言，否则"改一处要记得改两处"没有可执行的抓手
 ADR3=$(cat "$ADR_DIR/0003-repeat-is-deliberate.md")

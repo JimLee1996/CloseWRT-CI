@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       TARGETS:
-        description: '要编译的 target（逗号或空格分隔，留空=全部）。'
+        description: '要编译的 target（逗号或空格分隔，留空=全部）。只有空白或只有逗号不算留空，会报错。'
         required: false
         type: string
       PACKAGE:

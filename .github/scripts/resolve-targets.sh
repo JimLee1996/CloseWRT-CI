@@ -8,6 +8,9 @@
 #  resolve-targets.sh "mt7981"       只编一个
 #  resolve-targets.sh "mt7981 mt7986" 或 "mt7981,mt7986" → 两个
 #
+#只接受一个可选的**位置参数**：没有选项、没有 `--` 分隔符。名字不可能以短横线开头
+#（`targets/` 下是目录名），为不存在的需求留钩子只会让人以为它承担着什么契约。
+#
 #契约：
 #  - 输出是**一行** JSON 数组，名字顺序 = 输入顺序（矩阵顺序决定日志顺序），重复项只留首次。
 #  - 名单不写死在这里：白名单来自 `lib/target.sh list`，所以 `targets/` 新增目录后
@@ -42,31 +45,24 @@ usage() {
 }
 
 #---------------- 参数 ----------------
-#最多一个位置参数。`--` 之后的内容一律当位置参数（即使以 - 开头），
-#这样名字本身以短横线开头时仍能传进来，不必在调用点做转义。
+#最多一个位置参数。以 - 开头的一律当未知选项：名字是目录名，不可能以短横线开头，
+#所以没有"用 `--` 把短横线开头的名字传进来"这回事——留一个没人用的分隔符，
+#只会让下一个读代码的人以为它承担着某种契约。
 #`SELECTION` 为空串 = 没给 = 全部，所以不需要另立一个"是否给过"的标志：
 #workflow 里未填的 input 渲染成空串，两种来源本来就该走同一条路。
 SELECTION=""
-while [ "$#" -gt 0 ]; do
+if [ "$#" -gt 0 ]; then
 	case "$1" in
-		--)
-			shift
-			break
-			;;
 		-*)
 			printf '未知选项：%s\n' "$1" >&2
 			usage
 			exit 2
 			;;
 		*)
-			break
+			SELECTION=$1
+			shift
 			;;
 	esac
-done
-
-if [ "$#" -gt 0 ]; then
-	SELECTION=$1
-	shift
 fi
 
 #剩下的都算多余参数：两个选择串会让"到底听谁的"变成隐式规则
@@ -78,11 +74,6 @@ fi
 
 if [ ! -f "$LIB_TARGET" ]; then
 	fail "缺少 target 读取器：${LIB_TARGET#"$REPO_ROOT"/}"
-	exit 1
-fi
-
-if ! command -v jq > /dev/null 2>&1; then
-	fail "缺少 jq，无法生成矩阵用的 JSON"
 	exit 1
 fi
 
@@ -142,6 +133,51 @@ if [ -z "$RESOLVED" ]; then
 	exit 1
 fi
 
+#---------------- 拼 JSON ----------------
+#json_escape <文本>：把一段文本转义成 JSON 字符串的**内容**（不含两侧引号）。
+#必须转义的只有这几类，其余字节原样输出：
+#  - `"` 与 `\`（JSON 规定的两个单字节转义）
+#  - 换行/回车/制表（用 \n \r \t 这种短转义，比 \u000a 好读）
+#  - 其余 C0 控制字符与 DEL（JSON 不允许裸控制字符，只能写 \u00XX）
+#控制字符用 `case` 的方括号模式识别，**不用** `printf '%d' "'$ch"` 取码点：
+#那个写法在 bash 3.2 上遇到多字节 UTF-8 会返回负数，于是中文名字会被当成控制字符
+#转义成一串 \uffff...，JSON 里就再也看不出原本的 target 名。这里只在确实是
+#单字节控制字符时才走 \u 分支，非 ASCII 字节一路原样落到 `*` 分支。
+CTRL_CHARS=$'\001-\037\177'
+json_escape() {
+	local text=${1:-} out="" ch
+	while [ -n "$text" ]; do
+		ch=${text%"${text#?}"}
+		text=${text#?}
+		case $ch in
+			'"') out="$out\\\"" ;;
+			'\') out="$out\\\\" ;;
+			$'\n') out="$out\\n" ;;
+			$'\r') out="$out\\r" ;;
+			$'\t') out="$out\\t" ;;
+			[$CTRL_CHARS])
+				#控制字符的码点：printf 的 'c 形式在 0x01-0x1f 与 0x7f 上是可靠的，
+				#不可靠的只是多字节字符，而它们已经被上面的模式挡在外面。
+				out="$out$(printf '\\u%04x' "$(printf '%d' "'$ch")")"
+				;;
+			*) out="$out$ch" ;;
+		esac
+	done
+	printf '%s' "$out"
+}
+
 #一行紧凑 JSON：调用点可以直接 `echo "targets=$JSON" >> "$GITHUB_OUTPUT"`，
-#不必为多行值套 heredoc 分隔符。转义交给 jq：名字里有引号或反斜杠也拼不出坏 JSON。
-printf '%s' "$RESOLVED" | jq -R -s -c 'split("\n") | map(select(length > 0))'
+#不必为多行值套 heredoc 分隔符。用纯 bash 拼，不引 jq：tests/run.sh 承诺
+#「不依赖 bats / shellcheck / 任何外部包」，而为了一行 JSON 就要求装 jq，
+#会把"本地跑一遍测试"变成一件要先装东西的事。
+JSON=""
+while IFS= read -r name; do
+	[ -n "$name" ] || continue
+	if [ -n "$JSON" ]; then
+		JSON="$JSON,"
+	fi
+	JSON="$JSON\"$(json_escape "$name")\""
+done <<EOF
+$RESOLVED
+EOF
+printf '[%s]' "$JSON"
