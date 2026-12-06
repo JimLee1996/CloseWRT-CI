@@ -7,7 +7,9 @@ name: WRT-CORE
 on:
   workflow_call:
     inputs:
-      WRT_CONFIG:
+      # 构建目标名，对应 targets/<name>/ 目录（mt7981 / mt7986）。
+      # 平台(mediatek)、子平台(filogic)、源码库由该目录下的 target.conf 声明，不从这里传。
+      WRT_TARGET:
         required: true
         type: string
       WRT_THEME:
@@ -47,7 +49,7 @@ on:
 
 env:
   GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
-  WRT_CONFIG: ${{inputs.WRT_CONFIG}}
+  WRT_TARGET: ${{inputs.WRT_TARGET}}
   WRT_THEME: ${{inputs.WRT_THEME}}
   WRT_NAME: ${{inputs.WRT_NAME}}
   WRT_SSID: ${{inputs.WRT_SSID}}
@@ -93,22 +95,52 @@ jobs:
       - name: Initialization Values
         id: initialize-values
         run: |
-          WRT_TARGET=$(grep -m 1 -oP '^CONFIG_TARGET_\K[\w]+(?=\=y)' "./Config/$WRT_CONFIG.txt")
-          WRT_SUBTARGET=$(grep -m 1 -oP "^CONFIG_TARGET_${WRT_TARGET}_\K[^=_]+(?=\=y)" "./Config/$WRT_CONFIG.txt" || true)
+          # 平台/子平台/源码库由 targets/<target>/target.conf 声明，不在这里从配置文件里 grep。
+          # 读不出来就是前置条件不成立：目标目录不存在、target.conf 缺键、配置文件缺失。
+          # 这类情况下产物确定不可信，必须阻塞，不能带着半份环境继续跑完整编译。
+          if ! TARGET_DECL=$(bash "$GITHUB_WORKSPACE/lib/target.sh" load "$WRT_TARGET"); then
+            echo "::error::无法读取 target 声明：targets/$WRT_TARGET（构建目标 $WRT_TARGET 不可用）"
+            exit 1
+          fi
+          eval "$TARGET_DECL"
+
+          WRT_PLATFORM="$TARGET_PLATFORM"
+          WRT_SUBTARGET="$TARGET_SUBTARGET"
+
+          # 矩阵传参（WRT_REPO/WRT_BRANCH）与 target.conf 声明应当一致，不一致只告警不阻塞：
+          # 上游换源/换分支是正常操作，阻塞会让发布卡死。真正的来源以实际克隆用的
+          # WRT_REPO/WRT_BRANCH 为准，这里的告警只是把"声明落后于矩阵"显式暴露出来。
+          WRT_DECL_REPO=${WRT_REPO:-}
+          WRT_DECL_REPO=${WRT_DECL_REPO#https://github.com/}
+          WRT_DECL_REPO=${WRT_DECL_REPO#http://github.com/}
+          WRT_DECL_REPO=${WRT_DECL_REPO#git@github.com:}
+          WRT_DECL_REPO=${WRT_DECL_REPO%.git}
+          if [ "$WRT_DECL_REPO" != "$TARGET_SOURCE" ]; then
+            echo "::warning::WRT_REPO=$WRT_REPO 与 targets/$WRT_TARGET/target.conf 的 TARGET_SOURCE=$TARGET_SOURCE 不一致（仍按 WRT_REPO 克隆）"
+          fi
+          if [ "$WRT_BRANCH" != "$TARGET_BRANCH" ]; then
+            echo "::warning::WRT_BRANCH=$WRT_BRANCH 与 targets/$WRT_TARGET/target.conf 的 TARGET_BRANCH=$TARGET_BRANCH 不一致（仍按 WRT_BRANCH 克隆）"
+          fi
+
           WRT_CACHE_SOURCE=${WRT_SOURCE//\//-}
           WRT_CACHE_BRANCH=${WRT_BRANCH//\//-}
-          WRT_CACHE_TARGET="$WRT_TARGET-$WRT_SUBTARGET"
-          #同一源码分支会跑多个设备配置(MT7981/MT7986)，目标平台相同；必须带上配置名，否则两行共用一份缓存并互相删除
-          WRT_CACHE_PREFIX="wrt-$WRT_CACHE_SOURCE-$WRT_CACHE_BRANCH-$WRT_CONFIG-$WRT_CACHE_TARGET"
+          WRT_CACHE_TARGET="$WRT_PLATFORM-$WRT_SUBTARGET"
+          #同一源码分支会跑多个 target(mt7981/mt7986)，平台相同；必须带上 target 名，否则两行共用一份缓存并互相删除
+          WRT_CACHE_PREFIX="wrt-$WRT_CACHE_SOURCE-$WRT_CACHE_BRANCH-$WRT_TARGET-$WRT_CACHE_TARGET"
 
           {
             echo "WRT_DATE=$(TZ=UTC-8 date +"%y.%m.%d-%H.%M.%S")"
             echo "WRT_MARK=${GITHUB_REPOSITORY%%/*}"
+            # WRT_INFO 取自 WRT_SOURCE 而不是 target.conf 的 TARGET_SOURCE：
+            # 实际克隆用的是 WRT_REPO/WRT_BRANCH，产物名必须跟随"真正编进去的源码"，
+            # 否则两者不一致时会把固件标成另一个来源。target.conf 的 TARGET_SOURCE
+            # 只用于上面的漂移告警。
             echo "WRT_INFO=${WRT_SOURCE%%/*}"
             echo "WRT_CACHE_PREFIX=$WRT_CACHE_PREFIX"
             echo "WRT_CACHE_TARGET=$WRT_CACHE_TARGET"
-            echo "WRT_SUBTARGET=$WRT_SUBTARGET"
             echo "WRT_TARGET=$WRT_TARGET"
+            echo "WRT_PLATFORM=$WRT_PLATFORM"
+            echo "WRT_SUBTARGET=$WRT_SUBTARGET"
             echo "WRT_WIFI=wifi-yes"
             echo "WRT_KVER=none"
             echo "WRT_LIST=none"
@@ -125,12 +157,6 @@ jobs:
           echo "WRT_HASH=$WRT_HASH" >> $GITHUB_ENV
           echo "WRT_CACHE_KEY=$WRT_CACHE_PREFIX-$WRT_HASH" >> $GITHUB_ENV
           echo "cache_key=$WRT_CACHE_PREFIX-$WRT_HASH" >> "$GITHUB_OUTPUT"
-
-          # 如果不存在 defconfig 则直接结束工作流
-          if [ ! -d "defconfig" ]; then
-            echo "defconfig directory not found, stopping workflow."
-            exit 0
-          fi
 
           # GitHub Action 移除国内下载源
           PROJECT_MIRRORS_FILE="./scripts/projectsmirrors.json"
@@ -172,6 +198,10 @@ jobs:
         run: |
           cd ./wrt/
 
+          # 保持原样：绝不重写 feeds.conf。
+          # 上游的 feeds.conf.default 里带着闭源驱动 feeds（pon_drivers / pon_userspace），
+          # 用一份自写的 feeds.conf 覆盖它，会让这些包直接从编译里消失——而编译依然成功，
+          # 于是错误看起来是绿色的。改 feeds 的事属于 pre-config.sh（它跑在本 step 之后）。
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
@@ -181,8 +211,7 @@ jobs:
 
           # 配置前调用点：targets/<name>/scripts/pre-config.sh（改 feeds、改包源码）
           # 缺失即静默跳过，只有配置文件、没有脚本的 target 也能构建。
-          # ${WRT_CONFIG,,} 取小写 target 名：WRT_CONFIG 当前仍是 MT7981/MT7986，统一命名在 #6。
-          PRE_CONFIG="$GITHUB_WORKSPACE/targets/${WRT_CONFIG,,}/scripts/pre-config.sh"
+          PRE_CONFIG="$GITHUB_WORKSPACE/targets/$WRT_TARGET/scripts/pre-config.sh"
           if [ -f "$PRE_CONFIG" ]; then
             "$PRE_CONFIG"
           else
@@ -193,14 +222,16 @@ jobs:
         run: |
           cd ./wrt/
 
-          if [[ "${WRT_CONFIG,,}" == *"test"* ]]; then
-            cat $GITHUB_WORKSPACE/Config/$WRT_CONFIG.txt >> .config
-          else
-            cat $GITHUB_WORKSPACE/Config/$WRT_CONFIG.txt $GITHUB_WORKSPACE/Config/GENERAL.txt >> .config
-          fi
+          # .config 由 target 声明渲染而来：chip.config + packages.config + general.config + 设备开关。
+          # 设备清单、平台、子平台全部来自 targets/$WRT_TARGET/，workflow 不再自己拼配置文件、
+          # 也不再按名字猜"这是不是测试配置"——有没有设备、有哪些设备都写在声明里。
+          #
+          # 用 >> 而不是 | tee：GitHub Actions 的 shell 带 pipefail，下游一旦提前退出，
+          # 上游会收到 SIGPIPE(141) 并把整个 step 判失败。
+          bash "$GITHUB_WORKSPACE/lib/target.sh" render "$WRT_TARGET" >> .config
 
           # 配置后调用点：targets/<name>/scripts/post-config.sh（源码改写 + 修补，须在 make defconfig 之前）
-          POST_CONFIG="$GITHUB_WORKSPACE/targets/${WRT_CONFIG,,}/scripts/post-config.sh"
+          POST_CONFIG="$GITHUB_WORKSPACE/targets/$WRT_TARGET/scripts/post-config.sh"
           if [ -f "$POST_CONFIG" ]; then
             "$POST_CONFIG"
           else
@@ -258,7 +289,7 @@ jobs:
         run: |
           cd ./wrt/ && mkdir ./upload/
 
-          cp -f ./.config ./upload/Config-"$WRT_CONFIG"-"$WRT_INFO"-"$WRT_BRANCH"-"$WRT_DATE".txt
+          cp -f ./.config ./upload/Config-"$WRT_TARGET"-"$WRT_INFO"-"$WRT_BRANCH"-"$WRT_DATE".txt
 
           if [[ "$WRT_TEST" != 'true' ]]; then
             echo "WRT_KVER=$(find ./bin/targets/ -type f -name "*.manifest" -exec grep -oP '^kernel - \K[\d\.]+' {} \;)" >> $GITHUB_ENV
@@ -266,9 +297,10 @@ jobs:
 
             find ./bin/targets/ -iregex ".*\(buildinfo\|json\|sha256sums\|packages\)$" -exec rm -rf {} +
 
-            for FILE in $(find ./bin/targets/ -type f -iname "*$WRT_TARGET*") ; do
+            #产物文件名里带的是平台名(mediatek)，不是构建目标名(mt7981)
+            for FILE in $(find ./bin/targets/ -type f -iname "*$WRT_PLATFORM*") ; do
               EXT=$(basename $FILE | cut -d '.' -f 2-)
-              NAME=$(basename $FILE | cut -d '.' -f 1 | grep -io "\($WRT_TARGET\).*")
+              NAME=$(basename $FILE | cut -d '.' -f 1 | grep -io "\($WRT_PLATFORM\).*")
               NEW_FILE="$NAME"-"$WRT_INFO"-"$WRT_BRANCH"-"$WRT_WIFI"-"$WRT_DATE"."$EXT"
               mv -f $FILE ./upload/$NEW_FILE
             done
@@ -281,7 +313,7 @@ jobs:
       - name: Release Firmware
         uses: softprops/action-gh-release@master
         with:
-          tag_name: ${{env.WRT_CONFIG}}-${{env.WRT_INFO}}-${{env.WRT_BRANCH}}-${{env.WRT_DATE}}
+          tag_name: ${{env.WRT_TARGET}}-${{env.WRT_INFO}}-${{env.WRT_BRANCH}}-${{env.WRT_DATE}}
           files: ./wrt/upload/*.*
           body: |
             这是个平台固件包，内含多个设备！
@@ -294,8 +326,8 @@ jobs:
             分支：${{env.WRT_BRANCH}}
             提交：${{env.WRT_HASH}}
 
-            配置：${{env.WRT_CONFIG}}
-            平台：${{env.WRT_TARGET}}
+            配置：${{env.WRT_TARGET}}
+            平台：${{env.WRT_PLATFORM}}
 
             登录地址：${{env.WRT_IP}}
             登录密码：${{env.WRT_PW}}
