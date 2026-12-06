@@ -10,8 +10,10 @@
 #     下一次构建会读一个不存在的路径，而这类错误在 CI 里表现为"文件找不到"而不是
 #     "你删漏了"
 #  3. 要新增 target 的人，能从 targets/README.md 读到三个必须知道的坑
-#  4. ADR-0002 的前向引用（0003、0004）不再悬空
+#  4. ADR-0002 的前向引用（0003、0004）不再悬空，且不再依赖矩阵的具体形态
 #  5. README.md 不再声称一条已经被删掉的构建门禁
+#  6. 新增 target 的动作被写成"什么都不用加"，而不是"矩阵加一行"（矩阵已改为运行时算出）
+#  7. README.md 给出了"只编一个 target"的用法（TARGETS 留空=全部，填名字=只编那个）
 #
 #第 2 条是"去掉注释再查"而不是"全文 grep"：旧路径出现在注释里是历史叙述（"原 Scripts/Settings.sh"），
 #它解释了这段代码从哪来，不该被当成悬空引用。真正会执行的部分才必须干净。
@@ -127,10 +129,12 @@ README_TEXT=$(cat "$TARGETS_README")
 SECTION_COUNT=$(grep -c '^## ' "$TARGETS_README" || true)
 assert_eq "9" "$SECTION_COUNT" 'targets/README.md 应当有 9 个二级章节'
 
-#readme_section <标题前缀>：抽出 `## <前缀>...` 到下一个 `## ` 之间的正文。
-#只按 `## ` 切分（`### ` 与 `#### ` 都属于同一节的正文），标题行本身也去掉。
+#readme_section <标题前缀> [文件]：抽出 `## <前缀>...` 到下一个同级标题之间的正文。
+#只按标题深度切分（`### ` 与 `#### ` 都属于同一节的正文），标题行本身也收进来。
+#文件省略时取 targets/README.md；根 README.md 的用法检查会显式传第二个参数。
 readme_section() {
 	local want=$1
+	local file=${2:-$TARGETS_README}
 	local depth=0
 	while [ "${want:$depth:1}" = "#" ]; do
 		depth=$((depth + 1))
@@ -149,7 +153,7 @@ readme_section() {
 			}
 			print
 		}
-	' "$TARGETS_README"
+	' "$file"
 }
 
 #substantive_lines：非空非标题行数。掏空一节只留几个关键词时，这个数会掉下来。
@@ -231,6 +235,25 @@ for heading in "## 1." "## 2." "## 3." "## 4." "## 5." "## 6." "## 7." "## 8." "
 	fi
 done
 
+#---------------- 3d. 新增 target 的动作是"什么都不用加" ----------------
+#矩阵已改为运行时算出（prepare → resolve-targets.sh → lib/target.sh list），
+#所以第 4 节第 ⑦ 条不能再写"矩阵加一行"：那句话会让读者以为新增目录后还得回来改
+#workflow。方向写错的文档比不写更糟——照着做的人会去改一份本来不该动的文件，
+#而改错了不报错（矩阵是算出来的，手改的那行根本不参与）。
+SEC4=$(readme_section "## 4.")
+assert_contains "$SEC4" "不需要改任何 workflow" \
+	'targets/README.md 第 4 节应当明确写出"不需要改任何 workflow"'
+assert_contains "$SEC4" "TARGETS" \
+	'targets/README.md 第 4 节应当说明新增 target 靠 TARGETS 输入被编到'
+assert_contains "$SEC4" "留空" \
+	'targets/README.md 第 4 节应当说明 TARGETS 留空=全部（新目录因此被编到）'
+assert_contains "$SEC4" "resolve-targets.sh" \
+	'targets/README.md 第 4 节应当点出矩阵来自 resolve-targets.sh（名单不是写死的）'
+assert_contains "$SEC4" "lib/target.sh list" \
+	'targets/README.md 第 4 节应当给出确认"它已经在名单里"的入口 bash lib/target.sh list'
+assert_not_contains "$SEC4" "各加一行" \
+	'targets/README.md 第 4 节不应再说"矩阵与手动触发各加一行"（矩阵已由目录算出）'
+
 #还要说明"重复是刻意的"和"怎么本地验证"——这两节是新增 target 时的操作依据
 assert_contains "$README_TEXT" "ADR-0003" \
 	'targets/README.md 应当链到 ADR-0003 解释刻意的重复'
@@ -280,6 +303,15 @@ assert_contains "$(cat "$ADR_DIR/0002-one-target-per-chip.md")" "ADR-0003" \
 assert_contains "$(cat "$ADR_DIR/0002-one-target-per-chip.md")" "ADR-0004" \
 	'ADR-0002 应当前向引用 ADR-0004'
 
+#背景那句"CWRT-ALL.yml 也是两行矩阵"描述的是一个已经不存在的东西：矩阵改为运行时
+#从 targets/ 目录算出，行数取决于有几个 target 目录。断言它不依赖矩阵的具体形态，
+#而不是断言某个替代措辞——否则下一次矩阵实现变化又要改一遍 ADR。
+ADR2=$(cat "$ADR_DIR/0002-one-target-per-chip.md")
+assert_not_contains "$ADR2" "两行矩阵" \
+	'ADR-0002 不应再声称 CWRT-ALL.yml 是"两行矩阵"（矩阵行数由 targets/ 目录决定）'
+assert_contains "$ADR2" "两个 target" \
+	'ADR-0002 的背景应当用"仓库现状是两个 target"这类不依赖矩阵形态的说法'
+
 #ADR-0003 必须点出缓解手段是那条测试断言，否则"改一处要记得改两处"没有可执行的抓手
 ADR3=$(cat "$ADR_DIR/0003-repeat-is-deliberate.md")
 assert_contains "$ADR3" "scripts.test.sh" \
@@ -320,6 +352,27 @@ assert_contains "$README" "immortalwrt-mt798x-rebase" 'README.md 应当保留源
 assert_contains "$README" "UBOOT-CI" 'README.md 应当保留 U-BOOT 说明'
 assert_contains "$README" "starchart" 'README.md 应当保留 starchart 徽章'
 assert_contains "$README" "固件" 'README.md 应当保留固件说明'
+
+#---------------- 6. README.md 给出"只编一个 target"的用法 ----------------
+#CWRT-ALL 的 workflow_dispatch 有 TARGETS 输入，留空=全部、填名字=只编那个。
+#不写进 README，读者就只能去翻 workflow 文件才知道这个入口存在——而"怎么只编一个"
+#是新增 target 之后第二个会问的问题（第一个是"它怎么才会被编到"）。
+assert_contains "$README" "TARGETS" \
+	'README.md 应当说明 TARGETS 输入（只编一个 target 的入口）'
+assert_contains "$README" "留空" \
+	'README.md 应当说明 TARGETS 留空=全部 target'
+assert_contains "$README" "逗号" \
+	'README.md 应当说明多个 target 用逗号或空格分隔'
+
+#这一段必须落在"只编一个"这个动作上，不能只提 TARGETS 三个字就完事。
+#取"如何只编一个 target"标题到下一个同级标题之间的正文来判，避免全文任意位置的
+#TARGETS 字样（例如目录说明里顺带一提）骗过断言。
+#根 README.md 的标题是一级（`# `），不是 targets/README.md 那种二级。
+HOWTO_SECTION=$(readme_section "# 如何只编一个 target" "$ROOT_README")
+assert_contains "$HOWTO_SECTION" "TARGETS" \
+	'README.md 的"如何只编一个 target"一节应当点名 TARGETS 输入'
+assert_contains "$HOWTO_SECTION" "留空" \
+	'README.md 的"如何只编一个 target"一节应当说明留空=全部'
 
 printf 'ok - docs/cleanup\n'
 exit 0
