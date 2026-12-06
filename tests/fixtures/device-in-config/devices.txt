@@ -1,2 +1,0 @@
-# 夹具：devices.txt 本身是好的，冲突来自 chip.config。
-some_device

@@ -167,9 +167,9 @@ json_escape() {
 }
 
 #一行紧凑 JSON：调用点可以直接 `echo "targets=$JSON" >> "$GITHUB_OUTPUT"`，
-#不必为多行值套 heredoc 分隔符。用纯 bash 拼，不引 jq：tests/run.sh 承诺
-#「不依赖 bats / shellcheck / 任何外部包」，而为了一行 JSON 就要求装 jq，
-#会把"本地跑一遍测试"变成一件要先装东西的事。
+#不必为多行值套 heredoc 分隔符。用纯 bash 拼，不引 jq：本脚本要在构建主机上
+#以最小依赖跑起来，而 jq 不在 GitHub Actions runner 的必装清单里。为了一行 JSON
+#就要求先装 jq，会让这个脚本在本地和 CI 上"能不能跑"取决于环境碰巧装了什么。
 JSON=""
 while IFS= read -r name; do
 	[ -n "$name" ] || continue

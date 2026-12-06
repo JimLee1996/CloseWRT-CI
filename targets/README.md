@@ -152,15 +152,10 @@ cp -r targets/mt7981 targets/<新名>
 bash lib/target.sh list        # 新目录应当出现在输出里，一行一个
 ```
 
-`.github/workflows/WRT-TEST.yml` 是另一回事：它是手动单 target 的调试入口，`TARGET` 仍是
-手写的 `choice` 选项列表，想在里面直接选到新 target 才需要加一行。那只是调试时顺手，与
-"CI 能不能编到它"无关——漏了这行不影响构建。
-
 最后验证：
 
 ```sh
 bash lib/target.sh check <新名>
-bash tests/run.sh
 ```
 
 ## 5. 三个必须知道的坑
@@ -268,19 +263,21 @@ workflow 的 `Update Feeds` 步骤里有同样的注释，两处说的是同一�
 **这是刻意的，不是待消除的冗余。** 决定见 [ADR-0003](../docs/adr/0003-repeat-is-deliberate.md)：
 两个 target 指向同一个源码库，此刻"抽一个公共 `lib/`"看起来是免费的，但耦合的代价不在今天，
 在**改动时机**上——一旦共用，改一个 target 的需求就会波及另一个 target 的构建，而验证一次的成本
-是一次完整编译。重复的成本只是"改一处要记得改两处"，这个成本可以靠一条测试断言兜住。
+是一次完整编译。重复的成本只是"改一处要记得改两处"。
 
-`tests/scripts/scripts.test.sh` 断言两个 target 的脚本逐字节相同。**这条断言的作用是让"只改了一边"
-立刻失败**，而不是禁止差异。若将来某个 target 确实需要不同行为，删掉该断言并在 ADR-0003 里记录偏离。
+**这条成本没有自动化兜底。** 改完一个 target 的脚本，自己 diff 一下另一个：
+
+```sh
+diff targets/mt7981/scripts/pre-config.sh targets/mt7986/scripts/pre-config.sh
+diff targets/mt7981/scripts/post-config.sh  targets/mt7986/scripts/post-config.sh
+```
+
+两条都无输出即为同步。若将来某个 target 确实需要不同行为，那就让它不同，并在 ADR-0003 里记录偏离
+（哪个 target、为什么、偏离了什么）——差异是被允许的，忘记同步才是要防的。
 
 ## 9. 怎么本地验证
 
-```sh
-bash tests/run.sh
-```
-
-跑全部测试（纯 bash，不需要 bats / shellcheck / 网络）。每个 `*.test.sh` 是一个用例，输出
-`ok - <名字>` 或 `not ok - <名字>`，末尾汇总。**提交前它必须全绿。**
+本仓库不维护测试套件（见 [ADR-0005](../docs/adr/0005-no-test-suite.md)），验证靠下面几条命令。
 
 ```sh
 bash lib/target.sh check <target>

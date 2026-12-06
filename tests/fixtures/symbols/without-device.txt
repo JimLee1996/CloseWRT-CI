@@ -1,3 +1,0 @@
-# 夹具：符号清单里**故意不含** zhao_7981r128-mtkuboot，
-# 用来触发"设备名不在源码库符号清单里"的 warning（非阻塞）。
-CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_some_other_device=y

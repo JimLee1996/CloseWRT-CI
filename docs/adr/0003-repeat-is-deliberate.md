@@ -34,14 +34,14 @@ target 的手里。
 ## 边界：什么可以共享
 
 本 ADR 的原始表述是「不抽公共 `lib/` 或公共配置」。**这句话在 Issue #7 重构时被收窄了**——
-`lib/target.sh`、`lib/fix.sh`、`tests/` 就是两个 target 共用的，而且共用是对的。
+`lib/target.sh` 与 `lib/fix.sh` 就是两个 target 共用的，而且共用是对的。
 与其让 ADR 和代码互相打脸，不如把判据写下来（这是一次修订，不是事后改口）：
 
 **判据：这段代码是否可能因为「某个 target 的需求」而需要分支？**
 
 - **会** → 它属于 target，必须独立存放。某个 target 想让 `chip.config` 多一行、想让
   `pre-config.sh` 换一个包源，这都只该影响它自己。
-- **不会** → 它可以进 `lib/`。读声明的解析器、渲染配置的拼接器、打补丁的原语、测试脚手架，
+- **不会** → 它可以进 `lib/`。读声明的解析器、渲染配置的拼接器、打补丁的原语，
   它们的接口对每个 target 完全相同，不存在「为 airoha 加一个 if」的将来。
 
 按这个判据：
@@ -50,7 +50,6 @@ target 的手里。
 |---|---|
 | `lib/target.sh` | 读 `target.conf`/`devices.txt`、把三份 config 拼成 `.config`。输入不同，行为相同。 |
 | `lib/fix.sh` | 打补丁的机制（执行命令 + 守卫路径哈希）。补丁**内容**由各 target 的脚本声明。 |
-| `tests/` | 测试脚手架，不参与构建。 |
 
 | 必须独立 | 理由 |
 |---|---|
@@ -77,22 +76,29 @@ target 的手里。
 独立存放把"改一个 target"的成本固定在**一次编译**，并且让"这条源码线需要偏离"变成一件不需要设计的
 事情——直接改它自己的文件即可，不必先想"怎么在不影响另一条线的前提下共享"。
 
-重复的成本是"改一处要记得改两处"。这是一个**可被工具兜住**的成本（见下），而耦合的成本不能。
+重复的成本是"改一处要记得改两处"。这是一个**可被工具兜住**的成本，但本仓库现在没有工具兜它
+（见下「后果」），只能靠改完自己 diff 一遍。耦合的成本则是兜不住的。
 
 ## 后果
 
-- 改一处要记得改两处。缓解手段是 `tests/scripts/scripts.test.sh` 断言两个 target 的
-  `pre-config.sh` / `post-config.sh` 逐字节相同。
+- 改一处要记得改两处，且**没有自动化兜底**。同步靠改完之后自己 diff 一遍两个 target：
 
-  **这条断言的作用是让"只改了一边"立刻失败，而不是禁止差异。** 它把"忘记同步"从一个
-  需要在 code review 里靠人眼发现的问题，变成一个在 `bash tests/run.sh` 里直接变红的问题。
+  ```sh
+  diff targets/mt7981/scripts/pre-config.sh targets/mt7986/scripts/pre-config.sh
+  diff targets/mt7981/scripts/post-config.sh  targets/mt7986/scripts/post-config.sh
+  ```
 
-- 若将来某个 target 确实需要不同的行为，**删掉该断言**并在本 ADR 里记录偏离（哪个 target、
-  为什么、偏离了什么）。这不是违反本 ADR，而是本 ADR 预期内的演进路径——断言是同步的护栏，
+  这是本 ADR 的一处**已知退化**：原先用一条逐字节断言的测试来兜，测试层取消后（见
+  [ADR-0005](0005-no-test-suite.md)）这个成本回到了人工纪律上。之所以接受，是因为两个 target
+  共用一份源码库，`pre-config.sh` 的改动通常本就该两边同时发生；而真漏了一边时，症状是**其中一个
+  target 的产物与另一个不一致**，在比对产物时可见，不是静默错误。
+
+- 若将来某个 target 确实需要不同的行为，让它不同，并在本 ADR 里记录偏离（哪个 target、
+  为什么、偏离了什么）。这不是违反本 ADR，而是本 ADR 预期内的演进路径——重复是默认动作，
   不是一致性的教条。
 
-- `general.config` 的重复没有被断言覆盖（它的差异是合法的，例如 airoha 需要
-  `CONFIG_TARGET_ROOTFS_INITRAMFS=y`）。它的同步靠"两份都改"的人工纪律，以及 `render` 之后
+- `general.config` 的差异本来就是合法的（例如 airoha 需要
+  `CONFIG_TARGET_ROOTFS_INITRAMFS=y`），它的同步同样靠"两份都改"的人工纪律，以及 `render` 之后
   逐行核对。
 
 - 新增 target 时从复制现有目录开始（见 `targets/README.md` 第 4 节），复制本身就是本 ADR 的

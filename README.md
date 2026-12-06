@@ -65,24 +65,22 @@ https://github.com/VIKINGYFY/UBOOT-CI/releases
 `lib/`——target 声明的读取与配置渲染（`lib/target.sh`）。workflow 只通过它取用配置，
 不自己解析任何一份配置文件。
 
-`tests/`——测试。纯 bash，不需要 bats、shellcheck 或网络。
-
 `.github/`——CI 配置（workflow 与构建主机准备脚本）。
 
 `docs/adr/`——架构决策记录；`GLOSSARY.md`——术语表（target、设备、平台、子平台等）。
 
-# 测试
+# 本地核对
 
-```sh
-bash tests/run.sh
-```
-
-每个用例输出 `ok - <名字>` 或 `not ok - <名字>`，末尾汇总。提交前必须全绿。
-
-单独查一个 target 的声明是否自洽：
+本仓库不维护测试套件。改动之后要确认声明还站得住，跑这一条：
 
 ```sh
 bash lib/target.sh check <target>
 ```
+
+它检查一个 target 是否自洽：目录存在、`target.conf` 四个键齐全、三份配置文件齐全、
+配置文件里没有偷偷声明设备。声明不成立时退出 1 并指出文件与行号。
+
+改动 `lib/` 或 workflow 时，`check` 不会替你验证它们——那部分靠改完之后跑一次 `CWRT-ALL`，
+把 `TEST` 勾上（只输出配置不编固件）看日志。
 
 [![Stargazers over time](https://starchart.cc/VIKINGYFY/CloseWRT-CI.svg?variant=adaptive)](https://starchart.cc/VIKINGYFY/CloseWRT-CI)
