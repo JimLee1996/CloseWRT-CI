@@ -106,26 +106,271 @@ grep -q '^  WRT_TARGET: \${{inputs\.WRT_TARGET}}$' "$CORE" || {
 	exit 1
 }
 
-#1d. 矩阵值是 target 目录名，必须小写
-grep -q 'NAME: "mt7981"' "$ALL" || {
-	printf 'not ok - CWRT-ALL.yml 的矩阵应当使用小写 target 名 mt7981\n' >&2
+#1d. CWRT-ALL 的 TARGETS 输入：字符串，不是写死的选项列表
+#choice 只能单选，且选项列表写死在文件里——用它等于把"名单抄两份"从矩阵搬进输入框。
+#它还表达不了"留空"：留空=全部是本次的默认路径，必须是一个可以不填的字符串输入。
+grep -q '^      TARGETS:$' "$ALL" || {
+	printf 'not ok - CWRT-ALL.yml 的 workflow_dispatch 应当声明 TARGETS 输入\n' >&2
 	exit 1
 }
-grep -q 'NAME: "mt7986"' "$ALL" || {
-	printf 'not ok - CWRT-ALL.yml 的矩阵应当使用小写 target 名 mt7986\n' >&2
-	exit 1
-}
-if hits=$(grep -n 'NAME: "MT' "$ALL" 2> /dev/null); then
-	printf 'not ok - CWRT-ALL.yml 仍有大写矩阵名（target 目录名是小写）：\n%s\n' "$hits" >&2
+TARGETS_INPUT=$(awk '
+	$0 == "      TARGETS:" { found = 1; next }
+	found && $0 !~ /^        / && $0 !~ /^[[:space:]]*$/ { exit }
+	found { print }
+' "$ALL")
+if [ -z "$TARGETS_INPUT" ]; then
+	printf 'not ok - 取不到 TARGETS 输入的声明块（解析可能已失效）\n' >&2
 	exit 1
 fi
-#1e. 调用方传参名必须与 workflow_call 的输入名一致
-grep -q 'WRT_TARGET: \${{matrix\.REPO_INFO\.NAME}}' "$ALL" || {
-	printf 'not ok - CWRT-ALL.yml 应当把矩阵 NAME 传给 WRT_TARGET\n' >&2
+assert_contains "$TARGETS_INPUT" 'type: string' \
+	'TARGETS 必须是字符串输入：多选与"留空=全部"都不是 choice 能表达的'
+if hits=$(printf '%s\n' "$TARGETS_INPUT" | grep -n 'type: choice'); then
+	printf 'not ok - TARGETS 不能用 choice（选项列表会写死在 workflow 里）：\n%s\n' "$hits" >&2
 	exit 1
+fi
+assert_contains "$TARGETS_INPUT" 'required: false' \
+	'TARGETS 必须是可选输入：留空表示全部 target'
+
+#1e. 矩阵来自 prepare 的解析结果，不再是写死的行
+#写死一行矩阵就是又抄了一份 target 名单：targets/ 新增目录后必须回来改文件，
+#漏改时 CI 全绿、新 target 静默不编——这正是本议题要消灭的失败模式。
+#所以这里不只断言"有 prepare 这个词"，而是钉住矩阵的取值表达式，
+#并反过来证明文件里**没有任何一个** target 名。
+extract_job() {
+	#extract_job <workflow 文件> <job id>：打印 `  <id>:` 到下一个同级 job 之间的正文。
+	awk -v id="$2" '
+		$0 == "  " id ":" { found = 1; print; next }
+		found && /^  [A-Za-z_][A-Za-z0-9_-]*:[[:space:]]*$/ { exit }
+		found { print }
+	' "$1"
 }
 
-#1f. 手动测试工作流：输入从 CONFIG 改名为 TARGET，选项小写，且没有 TEST 配置项
+CONFIG_JOB=$(extract_job "$ALL" config)
+if [ -z "$CONFIG_JOB" ]; then
+	printf 'not ok - 提取器没能从 CWRT-ALL.yml 取出 config job\n' >&2
+	exit 1
+fi
+assert_contains "$CONFIG_JOB" 'WRT-CORE.yml' \
+	'config job 应当调用 WRT-CORE.yml（提取器自检：取到的确实是 config job）'
+assert_contains "$CONFIG_JOB" 'TARGET: ${{fromJSON(needs.prepare.outputs.targets)}}' \
+	'矩阵必须取自 needs.prepare.outputs.targets（fromJSON），而不是写死的行'
+
+#矩阵里不得再有任何字面量行：写死的一行就是一份要维护的名单。
+#这条挡的是"保留 fromJSON 行、又偷偷加回几行备选"的回归。
+MATRIX_ROWS=$(printf '%s\n' "$CONFIG_JOB" | grep -E '^[[:space:]]*- ' || true)
+assert_eq "" "$MATRIX_ROWS" \
+	'矩阵必须是 fromJSON 表达式，不得再写死任何一行（- {NAME: ...} 这类）'
+
+#整份文件都不许出现 target 名：注释里留着旧矩阵同样会让下一个人以为那是有效配置。
+#名字从 targets/ 现读，不手抄——新增 target 时这条断言必须自动跟上，而不是需要人记得改。
+ALL_TEXT=$(cat "$ALL")
+TARGET_LIST=$(bash "$REPO_ROOT/lib/target.sh" list) || {
+	printf 'not ok - lib/target.sh list 执行失败，无法做写死名单的检查\n' >&2
+	exit 1
+}
+if [ -z "$TARGET_LIST" ]; then
+	printf 'not ok - lib/target.sh list 为空——"workflow 里没有写死 target 名"会变成一句空话\n' >&2
+	exit 1
+fi
+HARDCODED=""
+while IFS= read -r name; do
+	[ -n "$name" ] || continue
+	if printf '%s\n' "$ALL_TEXT" | grep -Fq -- "$name"; then
+		HARDCODED="$HARDCODED$name"$'\n'
+	fi
+done <<EOF
+$TARGET_LIST
+EOF
+if [ -n "$HARDCODED" ]; then
+	printf 'not ok - CWRT-ALL.yml 里写死了 target 名（矩阵应当来自 targets/ 目录）：\n%s' \
+		"$HARDCODED" >&2
+	exit 1
+fi
+
+#needs 决定"prepare 失败时 config 不启动"。cleanup 留在里面是为了保持
+#先清理旧 release 再编译的顺序，而不是因为 prepare 依赖它。
+CONFIG_NEEDS=$(printf '%s\n' "$CONFIG_JOB" | awk '
+	/^    needs:/ { found = 1; print; next }
+	found && /^    [A-Za-z_]+:/ { exit }
+	found { print }
+')
+if [ -z "$CONFIG_NEEDS" ]; then
+	printf 'not ok - config 缺少 needs\n' >&2
+	exit 1
+fi
+assert_contains "$CONFIG_NEEDS" 'prepare' \
+	'config 的 needs 必须含 prepare：prepare 失败时 config 不得启动'
+assert_contains "$CONFIG_NEEDS" 'cleanup' \
+	'config 的 needs 必须含 cleanup：先清理旧 release 再编译'
+assert_not_contains "$CONFIG_JOB" 'always()' \
+	'config 不得用 always() 绕过 needs：prepare 失败时它必须不启动'
+
+#构建目标来自矩阵元素，而不是某个写死的名字
+assert_contains "$CONFIG_JOB" 'WRT_TARGET: ${{matrix.TARGET}}' \
+	'构建目标应当来自矩阵的 TARGET 元素'
+
+#源码库/分支/来源不再从调用方传：target.conf 是唯一来源（#10 已让三个输入可选）
+for name in WRT_REPO WRT_BRANCH WRT_SOURCE; do
+	if hits=$(printf '%s\n' "$CONFIG_JOB" | grep -n "^      $name:"); then
+		printf 'not ok - CWRT-ALL.yml 不应再传 %s（源码库/分支由 target.conf 声明）：\n%s\n' \
+			"$name" "$hits" >&2
+		exit 1
+	fi
+done
+if hits=$(printf '%s\n' "$ALL_TEXT" | grep -n 'REPO_INFO'); then
+	printf 'not ok - CWRT-ALL.yml 仍有 REPO_INFO 矩阵（含注释掉的备选行）：\n%s\n' "$hits" >&2
+	exit 1
+fi
+
+#这两条是矩阵的既有行为，改结构时不该顺手丢掉
+assert_contains "$CONFIG_JOB" 'fail-fast: false' \
+	'保留 fail-fast: false：一个 target 失败不该取消其余 target'
+assert_contains "$CONFIG_JOB" '#max-parallel: 4' \
+	'保留 #max-parallel: 4（注释掉的并发上限，不改变行为）'
+
+#prepare 自己就是矩阵的唯一来源，所以它必须是普通 job（要自己 checkout 仓库）。
+PREPARE_JOB=$(extract_job "$ALL" prepare)
+if [ -z "$PREPARE_JOB" ]; then
+	printf 'not ok - CWRT-ALL.yml 缺少 prepare job（矩阵的唯一来源）\n' >&2
+	exit 1
+fi
+assert_contains "$PREPARE_JOB" 'runs-on: ubuntu-latest' \
+	'prepare 是普通 job，不是 reusable workflow 调用'
+assert_contains "$PREPARE_JOB" 'actions/checkout@main' \
+	'prepare 必须自己 checkout：reusable workflow 里的 checkout 在 core job 里，它拿不到'
+assert_contains "$PREPARE_JOB" 'resolve-targets.sh' \
+	'选择串的解析必须走 .github/scripts/resolve-targets.sh（清单与白名单的唯一实现）'
+
+#选择串必须真的从 dispatch 输入接到 step 上。
+#缺了这一句，resolver 收到的是空串 → 永远全编：用户在框里填了 mt7986，CI 却编了全部，
+#而且日志全绿，看不出输入被忽略。下面 §1f 是直接给 step 喂 env 的，喂的是"输入存在"
+#的世界，抓不到"workflow 没把输入接进去"，所以这条结构断言不能省。
+assert_contains "$PREPARE_JOB" 'inputs.TARGETS' \
+	'prepare 必须把 workflow_dispatch 的 TARGETS 输入接到解析 step 上（否则永远全编）'
+
+#prepare 必须无条件运行：它的输出就是矩阵，跳过它等于本次构建没有任何 target。
+#用 if 把它挂在某个条件上（例如"填了选择串才跑"）会让"留空=全部"悄悄变成"留空=不编"。
+if hits=$(printf '%s\n' "$PREPARE_JOB" | grep -n '^    if:'); then
+	printf 'not ok - prepare 不得加 if 条件（跳过 prepare 等于本次构建没有任何 target）：\n%s\n' \
+		"$hits" >&2
+	exit 1
+fi
+
+#prepare 排在 cleanup 之后：先删旧 release 再编译，顺序不能反。
+PREPARE_NEEDS=$(printf '%s\n' "$PREPARE_JOB" | awk '
+	/^    needs:/ { found = 1; print; next }
+	found && /^    [A-Za-z_]+:/ { exit }
+	found { print }
+')
+if [ -z "$PREPARE_NEEDS" ]; then
+	printf 'not ok - prepare 缺少 needs（应当在 cleanup 之后运行）\n' >&2
+	exit 1
+fi
+assert_contains "$PREPARE_NEEDS" 'cleanup' \
+	'prepare 的 needs 必须含 cleanup：先清理旧 release 再编译'
+
+#needs.prepare.outputs.targets 必须真的接在某个 step 的输出上：
+#job outputs 少一行，矩阵拿到的是空串，fromJSON 会在求值阶段炸掉，
+#而报错指向 workflow 表达式，看不出是漏了 outputs。
+PREPARE_OUTPUT_REF=$(printf '%s\n' "$PREPARE_JOB" \
+	| grep -o 'steps\.[A-Za-z0-9_-]*\.outputs\.targets' | head -n 1)
+if [ -z "$PREPARE_OUTPUT_REF" ]; then
+	printf 'not ok - prepare 没有把 step 输出 targets 暴露成 job output（needs.prepare.outputs.targets 会恒为空）\n' >&2
+	exit 1
+fi
+PREPARE_STEP_ID=${PREPARE_OUTPUT_REF#steps.}
+PREPARE_STEP_ID=${PREPARE_STEP_ID%.outputs.targets}
+if ! printf '%s\n' "$PREPARE_JOB" | grep -q "^        id: $PREPARE_STEP_ID$"; then
+	printf 'not ok - prepare 的 outputs 引用了不存在的 step id：%s\n' "$PREPARE_STEP_ID" >&2
+	exit 1
+fi
+
+#1f. prepare 的 Resolve Targets 真的能把选择串解析成矩阵用的 JSON
+#前面都是结构断言，这里真的跑一遍那个 step：它是纯 shell（调 resolver、写 $GITHUB_OUTPUT），
+#可以在本地用桩环境执行。判据是"矩阵会拿到什么"，而不是"文件里有没有 prepare 这个词"。
+PREPARE_BLOCK=$(extract_run_block "$ALL" "Resolve Targets")
+if [ -z "$PREPARE_BLOCK" ]; then
+	printf 'not ok - 提取器没能从 CWRT-ALL.yml 取出 Resolve Targets 的 run 块\n' >&2
+	exit 1
+fi
+PREPARE_SCRIPT="$TMP/resolve-targets-step.sh"
+printf '%s\n' "$PREPARE_BLOCK" > "$PREPARE_SCRIPT"
+PREPARE_OUTPUT_FILE="$TMP/prepare_output"
+PREPARE_RC=0
+PREPARE_OUT=""
+
+#run_prepare_step <TARGETS 值> [额外 env 赋值...]
+#与 Actions 的 bash -e 等价；GITHUB_WORKSPACE 指向仓库（脚本路径由它拼出），
+#GITHUB_OUTPUT 落到临时文件。GITHUB_ACTIONS 是 runner 注入的，resolver 靠它决定
+#是否发 ::error:: 注解——桩环境不补这一项，"失败要有注解"就会因为环境不同而假红。
+#额外的 env 赋值用来覆盖 TARGETS_DIR 之类。
+run_prepare_step() {
+	local selection=$1
+	shift
+	: > "$PREPARE_OUTPUT_FILE"
+	PREPARE_RC=0
+	PREPARE_OUT=$(cd "$REPO_ROOT" && env \
+		GITHUB_ACTIONS=true \
+		GITHUB_WORKSPACE="$REPO_ROOT" \
+		GITHUB_OUTPUT="$PREPARE_OUTPUT_FILE" \
+		TARGETS="$selection" \
+		"$@" \
+		bash -e "$PREPARE_SCRIPT" 2>&1) || PREPARE_RC=$?
+}
+
+#a. 留空 → 全部 target。期望值从 targets/ 现读（那是唯一真相来源），不手抄名单：
+#手抄的名单在新增 target 时会悄悄落后，让这条断言变成"复述自己"。
+EXPECT_ALL=""
+while IFS= read -r name; do
+	[ -n "$name" ] || continue
+	EXPECT_ALL="$EXPECT_ALL${EXPECT_ALL:+,}\"$name\""
+done <<EOF
+$TARGET_LIST
+EOF
+EXPECT_ALL="[$EXPECT_ALL]"
+run_prepare_step ""
+assert_eq "0" "$PREPARE_RC" "留空时 Resolve Targets 应当退出 0"$'\n'"$PREPARE_OUT"
+assert_eq "targets=$EXPECT_ALL" "$(cat "$PREPARE_OUTPUT_FILE")" \
+	'留空应当把全部 target 写进 $GITHUB_OUTPUT 的 targets'
+assert_not_contains "$PREPARE_OUT" "::error::" '成功时不应发出 ::error::'
+
+#b. 单个名字 → 只编那一个
+run_prepare_step "mt7986"
+assert_eq "0" "$PREPARE_RC" "选择 mt7986 时应当退出 0"$'\n'"$PREPARE_OUT"
+assert_eq 'targets=["mt7986"]' "$(cat "$PREPARE_OUTPUT_FILE")" \
+	'选择 mt7986 应当只解析出 mt7986'
+
+#c. 顺序按输入保留：矩阵顺序决定日志与并发顺序
+run_prepare_step "mt7986,mt7981"
+assert_eq "0" "$PREPARE_RC" "逗号分隔应当退出 0"$'\n'"$PREPARE_OUT"
+assert_eq 'targets=["mt7986","mt7981"]' "$(cat "$PREPARE_OUTPUT_FILE")" \
+	'逗号分隔应当保持输入顺序（不是 list 的顺序）'
+
+#d. 不存在的名字 → step 失败，且不写半份 targets
+#半份清单会让矩阵少编一个 target 却仍然全绿；不写 targets 则让矩阵在求值阶段失败，
+#config 一个都不会被排出来——这正是"报错点名、不进入编译"。
+run_prepare_step "mt7981,no-such-target"
+if [ "$PREPARE_RC" -eq 0 ]; then
+	printf 'not ok - 选择串含未知 target 时 Resolve Targets 必须失败，实际退出 0\n#   %s\n' \
+		"$PREPARE_OUT" >&2
+	exit 1
+fi
+assert_contains "$PREPARE_OUT" "no-such-target" '失败信息应当点名那个不存在的 target'
+assert_contains "$PREPARE_OUT" "::error::" '失败时必须发出 ::error:: 注解（CI 日志顶部要看得见）'
+assert_not_contains "$(cat "$PREPARE_OUTPUT_FILE")" "targets=" \
+	'解析失败时不得写半份 targets（否则矩阵会少编一个 target 却仍然全绿）'
+
+#e. targets/ 新增目录后不改 workflow 就能选到
+#用 TARGETS_DIR 换根：走的是与真实 targets/ 完全相同的代码路径（resolver → lib/target.sh list），
+#不是另造一条"测试专用"分支。期望值是字面量，证明这个名字不是从 workflow 里读出来的。
+NEW_ROOT="$TMP/new-targets-root"
+mkdir -p "$NEW_ROOT/an7581"
+run_prepare_step "an7581" "TARGETS_DIR=$NEW_ROOT"
+assert_eq "0" "$PREPARE_RC" "新增目录后应当能选到它（不改 workflow）"$'\n'"$PREPARE_OUT"
+assert_eq 'targets=["an7581"]' "$(cat "$PREPARE_OUTPUT_FILE")" \
+	'矩阵应当能编到 targets/ 下新增的目录，而不需要改 workflow'
+
+#1g. 手动测试工作流：输入从 CONFIG 改名为 TARGET，选项小写，且没有 TEST 配置项
 #（TEST.txt 指向不存在的子平台与设备，是错误示范；它的可达路径随子串分支一起删除）
 grep -q '^      TARGET:$' "$TEST_WF" || {
 	printf 'not ok - WRT-TEST.yml 的输入应当改名为 TARGET\n' >&2
