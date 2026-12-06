@@ -19,11 +19,50 @@ target 的手里。
 
 ## 决定
 
-**不抽公共 `lib/` 或公共配置。** 每个 target 独立存放自己的全部脚本与配置，即使当前内容逐字节相同。
+**每个 target 的声明与配置不抽公共层。** 每个 target 独立存放自己的全部脚本与配置，即使当前内容逐字节相同。
+
+这条决定的边界要说清楚，否则会和本仓库现有的 `lib/` 自相矛盾（见下面「边界」一节）：
+
+**必须独立**的是「这个 target 要编成什么」——`target.conf`、`devices.txt`、`chip.config`、
+`packages.config`、`general.config`、`scripts/pre-config.sh`、`scripts/post-config.sh`。
+这些是声明，两个 target 的内容再像也不能合并成一个文件。
 
 用户原话：
 
 > 即使不同构建目标中有相同的部分，我建议也是独立存放以避免耦合。
+
+## 边界：什么可以共享
+
+本 ADR 的原始表述是「不抽公共 `lib/` 或公共配置」。**这句话在 Issue #7 重构时被收窄了**——
+`lib/target.sh`、`lib/fix.sh`、`tests/` 就是两个 target 共用的，而且共用是对的。
+与其让 ADR 和代码互相打脸，不如把判据写下来（这是一次修订，不是事后改口）：
+
+**判据：这段代码是否可能因为「某个 target 的需求」而需要分支？**
+
+- **会** → 它属于 target，必须独立存放。某个 target 想让 `chip.config` 多一行、想让
+  `pre-config.sh` 换一个包源，这都只该影响它自己。
+- **不会** → 它可以进 `lib/`。读声明的解析器、渲染配置的拼接器、打补丁的原语、测试脚手架，
+  它们的接口对每个 target 完全相同，不存在「为 airoha 加一个 if」的将来。
+
+按这个判据：
+
+| 可以共享 | 理由 |
+|---|---|
+| `lib/target.sh` | 读 `target.conf`/`devices.txt`、把三份 config 拼成 `.config`。输入不同，行为相同。 |
+| `lib/fix.sh` | 打补丁的机制（执行命令 + 守卫路径哈希）。补丁**内容**由各 target 的脚本声明。 |
+| `tests/` | 测试脚手架，不参与构建。 |
+
+| 必须独立 | 理由 |
+|---|---|
+| `target.conf`、`devices.txt` | 每个 target 编哪个源码库、启用哪些设备，这正是 target 的定义。 |
+| `chip.config` | `CONFIG_MTK_FIRST_IF_*` 在同一个 `choice` 里互斥，一份只能服务一款芯片（见 ADR-0002）。 |
+| `packages.config`、`general.config` | 包选择与全局偏好是「这个 target 要编成什么」，需要偏离时不该波及别人。 |
+| `scripts/*.sh` | 源码改写天然绑定具体源码库与具体需求。 |
+
+一个反例足以说明判据的方向：旧结构的 `Config/GENERAL.txt` 被无条件追加到所有配置，于是
+`CONFIG_TARGET_ROOTFS_INITRAMFS=n` 与 airoha 源码线需要的 `-recovery.itb` 产物直接冲突，
+而**没有任何办法让某一条源码线单独改这一行**。那正是「会因某个 target 的需求而需要分支」的代码
+被错误地共享了。`lib/target.sh` 不是这种情况：它没有一个 target 需要偏离的行为。
 
 ## 理由
 

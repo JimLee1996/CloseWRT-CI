@@ -40,5 +40,8 @@ MT7981 与 MT7986 是两个独立的 **target**。
 ## 后果
 
 - 设备清单按芯片切分，`mt7981` 与 `mt7986` 各自维护 `devices.txt`。
-- 两边的包选择目前**逐字节相同**（47 行），但按 ADR-0003 仍各自存放，不共享。
+- 两边的包选择目前**多重集相同**（各 68 行，`sort` 后 `diff` 无输出），但**字节不同**：
+  3 行位置不同（`mtkhqos_util` 在后一份里下移一行，`luci-app-turboacc-mtk` 与
+  `luci-i18n-turboacc-mtk-zh-cn` 下移两行），逐行比对时有 6 个行位置不同。
+  按 ADR-0003 仍各自存放，不共享。
 - `CONFIG_WARP_VERSION` / `CONFIG_WARP_CHIPSET` 必须显式写死。原因见 ADR-0004。

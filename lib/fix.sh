@@ -53,7 +53,7 @@ FIX_SKIPPED=${FIX_SKIPPED:-0}
 #FIX <名称> <守卫路径> <命令...>
 #  守卫路径既不是目录也不是文件 → 该修补不适用，记跳过并返回 0（不算错误）
 #  命令成功且守卫内容变了       → 记生效
-#  命令成功但守卫内容没变       → 记无变化 + ::warning::（上游可能已经自己改了）
+#  命令成功但守卫内容没变       → 记无变化 + ::warning::（源码库可能已经自己改了）
 #  命令失败                     → 记失败 + ::warning::
 FIX() {
 	local NAME=${1:-}
@@ -92,8 +92,8 @@ FIX() {
 		AFTER=$(hash_path "$GUARD" || true)
 		if [ "$BEFORE" = "$AFTER" ]; then
 			FIX_NOCHANGE=$((FIX_NOCHANGE + 1))
-			echo "::warning::$NAME 修补命令执行成功，但 $GUARD 内容未变化，上游可能已改动"
-			echo "$NAME unchanged; upstream may have changed."
+			echo "::warning::$NAME 修补命令执行成功，但 $GUARD 内容未变化，源码库可能已改动"
+			echo "$NAME unchanged; the source tree may have changed."
 		else
 			FIX_APPLIED=$((FIX_APPLIED + 1))
 			echo "$NAME has been fixed!"

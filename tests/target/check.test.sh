@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 VIKINGYFY
 
-#lib/target.sh 的 check 子命令：把"声明是否自洽、是否与上游对得上"一次性查完。
+#lib/target.sh 的 check 子命令：把"声明是否自洽、是否与源码库对得上"一次性查完。
 #
 #失败分层是本文件的核心：
 #  - 阻塞（退出 1）：声明本身不成立——缺目录/缺键/缺配置文件/配置里又声明设备。
 #    这类情况下产物确定不可信，编出来只浪费一次完整编译。
 #  - warning（退出 0，stdout 上的 ::warning::）：声明可能已过时——设备清单为空、
-#    设备名不在上游符号清单里。上游设备名随源码线变动，阻塞会让发布卡死，
+#    设备名不在源码库符号清单里。源码库的设备名随源码线变动，阻塞会让发布卡死，
 #    但必须留下显式信号，不能静默通过。
 #
 #warning 走 stdout 是因为 GitHub Actions 只从 stdout 收集 ::warning:: 注解。
@@ -41,18 +41,10 @@ OUT=""
 ERR=""
 RC=0
 
-run_cli() {
-	local root=${1:-}
-	shift
-	local out_file="$TMP/stdout" err_file="$TMP/stderr"
-	RC=0
-	if [ -n "$root" ]; then
-		TARGETS_DIR="$root" bash "$LIB_TARGET" "$@" > "$out_file" 2> "$err_file" || RC=$?
-	else
-		bash "$LIB_TARGET" "$@" > "$out_file" 2> "$err_file" || RC=$?
-	fi
-	OUT=$(cat "$out_file")
-	ERR=$(cat "$err_file")
+# shellcheck source=tests/lib/cli.sh
+. "$TESTS_DIR/../lib/cli.sh" || {
+	printf 'not ok - 无法加载 tests/lib/cli.sh\n' >&2
+	exit 1
 }
 
 #---------------- 1. 全部合法：退出 0，无 warning ----------------
@@ -63,7 +55,7 @@ assert_not_contains "$OUT" "::warning::" "一切正常时不应发出 warning"
 assert_eq "" "$ERR" "一切正常时不应往 stderr 写东西"
 
 #---------------- 2. 不带符号清单：跳过符号校验，仍然退出 0 ----------------
-#符号清单是可选的：没有上游源码时也要能检查声明自洽性。
+#符号清单是可选的：没有源码库源码时也要能检查声明自洽性。
 run_cli "" check mt7981
 assert_eq "0" "$RC" "不提供符号清单时 check 应当退出 0"
 assert_not_contains "$OUT" "::warning::" "不提供符号清单时不应发出符号相关 warning"
@@ -73,7 +65,7 @@ run_cli "" check mt7986 tests/fixtures/symbols/with-device.txt
 assert_eq "0" "$RC" "check mt7986 应当退出 0"
 
 #---------------- 3. 设备名不在符号清单里：::warning:: + 退出 0 ----------------
-#非阻塞：上游设备名会随源码线变动，阻塞会让发布卡死。但 warning 必须同时带
+#非阻塞：源码库的设备名会随源码线变动，阻塞会让发布卡死。但 warning 必须同时带
 #设备名与 devices.txt 路径——只说"有个设备名不对"没法定位。
 run_cli "" check mt7981 tests/fixtures/symbols/without-device.txt
 assert_eq "0" "$RC" "设备名不在符号清单里时 check 仍应退出 0（warning 不阻塞）"
@@ -90,6 +82,18 @@ run_cli tests/fixtures check empty-devices
 assert_eq "0" "$RC" "devices.txt 为空时 check 应当退出 0（warning 不阻塞）"
 assert_contains "$OUT" "::warning::" "devices.txt 为空时必须发出 ::warning::"
 assert_contains "$OUT" "tests/fixtures/empty-devices/devices.txt" "空清单的 warning 必须包含 devices.txt 的路径"
+
+#---------------- 4b. devices.txt 完全不存在：阻塞，不是 warning ----------------
+#文件不存在意味着声明没写完——产物确定不可信（零设备），必须阻塞。
+#这一条与第 4 条是同一条判据的两面：**存在但空**是声明，**不存在**是声明缺失。
+#把两者都改成失败会误伤合法的「暂时不产出」；都放过则会让漏提交的清单静默产出空固件。
+run_cli tests/fixtures check missing-devices
+assert_eq "1" "$RC" "devices.txt 不存在时 check 应当退出 1（声明不完整）"
+assert_contains "$ERR" "devices.txt" "devices.txt 缺失的错误信息必须点名 devices.txt"
+assert_contains "$ERR" "tests/fixtures/missing-devices/devices.txt" \
+	"devices.txt 缺失的错误信息必须包含缺失文件的路径"
+assert_not_contains "$OUT" "::warning::" \
+	"devices.txt 缺失是阻塞失败，不应降级成「设备清单为空」的 warning"
 
 #---------------- 5. 阻塞：缺键 ----------------
 run_cli tests/fixtures check missing-key

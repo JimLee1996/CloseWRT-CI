@@ -48,7 +48,7 @@ targets/
 四个键全部必填，缺任何一个立即失败并指出缺的键名：
 
 ```sh
-TARGET_SOURCE="chasey-dev/immortalwrt-mt798x-rebase"   # 源码库：owner/repo，不带 https:// 与 .git
+TARGET_SOURCE="chasey-dev/immortalwrt-mt798x-rebase"   # 源码库地址：owner/repository，不带 https:// 与 .git
 TARGET_BRANCH="25.12"                                  # 源码库的分支
 TARGET_PLATFORM="mediatek"                             # OpenWrt 平台
 TARGET_SUBTARGET="filogic"                             # 平台的子平台
@@ -65,13 +65,13 @@ TARGET_SUBTARGET="filogic"                             # 平台的子平台
 **`packages.config`** —— 包选择（原 `Config/*.txt` 的 PACKAGES 区域）。改包时只碰这个文件，不碰 `chip.config`。
 
 **`general.config`** —— 全局偏好（`CONFIG_CCACHE`、`CONFIG_TARGET_ROOTFS_INITRAMFS`、默认 IP 之类的通用项）。
-每个 target 各存一份、彼此独立，不共享。理由见第 6 节。
+每个 target 各存一份、彼此独立，不共享。理由见第 8 节。
 
 **`scripts/pre-config.sh`** —— 配置前调用点。cwd 是克隆下来的源码库根（`./wrt/`）。用途是改 feeds、
 替换或更新包源码。**可以缺失**：文件不存在时 workflow 打印一行"跳过"，构建照常进行。
 
 **`scripts/post-config.sh`** —— 配置后调用点。同样以源码库根为 cwd，在 `render` 之后、`make defconfig`
-之前跑。用途是改写源码里的默认值（IP、主机名、SSID）与打上游补丁。**可以缺失**。
+之前跑。用途是改写源码里的默认值（IP、主机名、SSID）与给源码库打补丁。**可以缺失**。
 
 两个调用点必须都可执行（`chmod +x`）。顺序由结构保证（配置前 / 配置后），不依赖文件名排序。
 
@@ -90,7 +90,7 @@ netcore_n60-pro        ← 加这一行
 
 步骤：
 
-1. 确认设备名。它是上游 `target/linux/<平台>/<子平台>/profiles/*.mk` 里
+1. 确认设备名。它是源码库 `target/linux/<平台>/<子平台>/profiles/*.mk` 里
    `DEVICE_<vendor>_<model>` 去掉 `DEVICE_` 前缀后的部分，**大小写与连字符都要一致**。
 2. 在对应的 `targets/<name>/devices.txt` 里加一行裸设备名。用 `#` 注释记一句它是什么（半年后你会需要）。
 3. 验证：
@@ -105,7 +105,7 @@ netcore_n60-pro        ← 加这一行
 
 停用一台设备 = 删掉那一行。启用与停用是对称的。
 
-设备名写错不会阻塞构建，但 `check` 会发 `::warning::`（上游设备名会随源码线变动，阻塞会让发布卡住）。
+设备名写错不会阻塞构建，但 `check` 会发 `::warning::`（源码库的设备名会随源码线变动，阻塞会让发布卡住）。
 
 ## 4. 加一个新 target
 
@@ -197,7 +197,58 @@ bash tests/run.sh
 设备清单对不上、内核配置对不上、产物文件名对不上，而编译全程零报错。这也是为什么本仓库的
 `target.conf` 把子平台列为**必填项**而不是可选项。
 
-## 6. 为什么两个 target 的脚本逐字节相同
+## 6. 失败处理分层
+
+构建里有四类「不对」，处理方式**不一样**。混为一谈会两头都错：把该失败的降级成警告，就会产出
+「全绿但缺东西」的固件；把该警告的升级成失败，一次源码库改名就能把发布卡死。
+
+| 情形 | 处理 | 谁在做 |
+|---|---|---|
+| 前置条件不满足（缺目录、缺键、缺 `devices.txt`、缺配置文件、配置文件里又声明设备） | **失败**（退出 1） | `lib/target.sh` |
+| 修补命令失败 | 警告，继续 | `lib/fix.sh` |
+| 声明与实际可能不符（设备清单为空、设备名不在符号清单里） | 警告，继续 | `lib/target.sh check` |
+| 产物缺声明为必需的包 | **失败** | 尚未实现 |
+
+**前置条件一律失败**，不存在「静默成功退出」。最要紧的是 `devices.txt`：它是设备的唯一真相来源，
+文件**不存在**意味着声明没写完，`render` 直接失败，而不是输出零台设备——一份零设备的固件能编过、
+能刷、CI 全绿，但里面没有任何一台你要的机器。
+
+文件**存在但只有注释**是另一回事：那是合法的「这个 target 暂时不产出固件」声明。`render` 照常
+退出 0，`check` 只发一句 `::warning::`。这两件事必须分开，改这里时不要一起动。
+
+**当前实现情况（按规格里的三层编号，别按上面表格的行号）**：
+
+| 规格里的层 | 情形 | 状态 |
+|---|---|---|
+| 第 1 层 | 修补失败 → 警告继续 | **已实现**（`lib/fix.sh`） |
+| 第 2 层 | 声明与实际不符 → 警告继续 | **已实现**（`lib/target.sh check`） |
+| 第 3 层 | 产物缺声明必需的包 → 失败 | **尚未实现** |
+
+外加一条横贯三层的规矩：**前置条件不满足一律失败**（上面表格第一行）。
+
+**第 3 层没有实现。** 它在规格里有要求，但没有任何工单要求落地：workflow 里抽出来的 `WRT_LIST`
+目前只写进发版说明，不参与判定。所以**不要**以为「CI 绿了就等于产物里的包齐了」——这一层现在
+没有任何防线。写在这里是为了不让读的人以为三层都在。
+
+**第 2 层只在本地生效。** 它的「设备名对不上符号清单」分支只在
+`bash lib/target.sh check <target> <符号清单>` 时检查，而 `check` **目前只在本地使用，CI 不调用它**
+（构建流程里拿不到源码库的符号清单，没有合适的时机）。也就是说第 2 层在真实构建中不会触发，
+它是给人在本地改完 `devices.txt` 后自查用的。
+
+## 7. feeds 不要碰
+
+源码库自带的 `feeds.conf.default` **原样使用，不要重写**。
+
+它里面带着闭源驱动 feeds（`pon_drivers` / `pon_userspace`）。用一份自写的 `feeds.conf` 覆盖它，
+这些包会直接从编译里消失——而编译依然成功、CI 依然全绿，产物只是少了功能。这类错误在日志里
+一个字都不会出现，只能靠人记住这条规矩。
+
+workflow 的 `Update Feeds` 步骤里有同样的注释，两处说的是同一件事。
+
+**真要改 feeds，唯一入口是 `targets/<name>/scripts/pre-config.sh`**：它跑在 feeds 更新之后，
+改动留在 target 自己的目录里，看得见、可回滚、不波及别的 target。不要去改 workflow 里那一步。
+
+## 8. 为什么两个 target 的脚本逐字节相同
 
 `targets/mt7981/scripts/pre-config.sh` 与 `targets/mt7986/scripts/pre-config.sh` 逐字节相同，
 `post-config.sh` 同理；两份 `general.config` 也完全相同。
@@ -210,7 +261,7 @@ bash tests/run.sh
 `tests/scripts/scripts.test.sh` 断言两个 target 的脚本逐字节相同。**这条断言的作用是让"只改了一边"
 立刻失败**，而不是禁止差异。若将来某个 target 确实需要不同行为，删掉该断言并在 ADR-0003 里记录偏离。
 
-## 7. 怎么本地验证
+## 9. 怎么本地验证
 
 ```sh
 bash tests/run.sh
@@ -225,14 +276,14 @@ bash lib/target.sh check <target>
 
 查一个 target 是否自洽：目录存在、`target.conf` 四个键齐全、三份配置文件齐全、
 配置文件里没有偷偷声明设备（`CONFIG_TARGET_DEVICE_` 只允许出现在 `devices.txt` 派生出来的行里）。
-声明不成立时退出 1 并指出文件与行号；设备清单为空或设备名对不上上游符号清单时只发 `::warning::`。
+声明不成立时退出 1 并指出文件与行号；设备清单为空或设备名对不上源码库符号清单时只发 `::warning::`。
 
 ```sh
 bash lib/target.sh check <target> <符号清单>
 ```
 
-再额外核对设备名是否真的存在于上游。符号清单可以是源码库里 `profiles/*.mk` 抽出来的符号列表。
-拿不到上游源码时省略第二个参数即可——自洽性检查不需要网络。
+再额外核对设备名是否真的存在于源码库。符号清单可以是源码库里 `profiles/*.mk` 抽出来的符号列表。
+拿不到源码库源码时省略第二个参数即可——自洽性检查不需要网络。
 
 ```sh
 bash lib/target.sh render <target>

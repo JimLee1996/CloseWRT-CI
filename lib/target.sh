@@ -20,8 +20,13 @@
 #失败处理分层（与父规格一致）：
 #  - 声明本身不成立（缺键/缺文件/两处声明设备）→ 阻塞，退出码 1。
 #    这类情况下产物**确定**不可信，编出来只会浪费一次完整编译。
-#  - 声明与实际可能不符（设备清单为空、设备名不在上游符号清单里）→ ::warning::，退出码 0。
-#    上游设备名会随源码线变动，阻塞会让发布卡死；但必须留下显式信号。
+#  - 声明与实际可能不符（设备清单为空、设备名不在源码库符号清单里）→ ::warning::，退出码 0。
+#    源码库设备名会随源码线变动，阻塞会让发布卡死；但必须留下显式信号。
+#
+#「设备清单为空」与「设备清单文件不存在」必须分开，这是本文件最容易改错的一处：
+#  文件**存在但只有注释** = 这个 target 声明了「暂时不产出固件」→ warning + 0。
+#  文件**根本不存在**       = 声明没写完，产物是零设备 → 阻塞 + 1。
+#把前者也改成失败会误伤合法的空清单；把后者放过则会产出一份「全绿但零设备」的固件。
 #
 #可覆盖的环境变量：
 #  TARGETS_DIR  target 目录的根，默认 <仓库根>/targets。测试用它指向 tests/fixtures，
@@ -105,14 +110,37 @@ EOF
 	return 0
 }
 
-#_target_validate_configs <target>：三份配置文件的存在性与"不得声明设备"校验。
-#  缺文件 → 指出缺失文件的路径；文件里出现 CONFIG_TARGET_DEVICE_ → 指出文件与行号。
-#  两者都是声明冲突/缺失，产物确定不可信，一律阻塞。
+#_target_require_devices_file <target>：devices.txt 必须存在，否则点名文件并返回 1。
+#  这里区分的是两件**不同**的事，混为一谈就是本文件曾经的那个缺陷：
+#    - 文件存在但只有注释/空行 → 这个 target 声明了「暂时不产出固件」，合法，不阻塞。
+#    - 文件根本不存在         → 声明没写完。产物会是零设备，必须阻塞。
+#  设备清单是设备的唯一真相来源（见 _target_validate_declaration 的说明），
+#  一个不存在的真相来源不能被读成「零台设备」——那会产出一份全绿但零设备的固件。
+_target_require_devices_file() {
+	local name=${1:-}
+	local file
+	file=$(_target_dir "$name")/devices.txt
+	if [ ! -f "$file" ]; then
+		printf '%s: 缺少设备清单（设备的唯一真相来源；空的清单也要留下这个文件）\n' \
+			"$(_target_relpath "$file")" >&2
+		return 1
+	fi
+	return 0
+}
+
+#_target_validate_declaration <target>：整个声明目录的完整性与自洽性校验。
+#  三件事，任一不成立都是声明不成立 → 产物确定不可信 → 阻塞：
+#    1. devices.txt 存在（设备的唯一真相来源，见 _target_require_devices_file）
+#    2. 三份配置文件都在
+#    3. 配置文件里没有第二处设备声明
 #  放在 emit 之前单独跑一趟：边校验边输出的话，失败时调用方已经拿到半份配置了。
-_target_validate_configs() {
+_target_validate_declaration() {
 	local name=${1:-}
 	local dir file hit line_no
 	dir=$(_target_dir "$name")
+
+	#设备清单排在最前：它是唯一真相来源，缺了它其余校验都没有意义
+	_target_require_devices_file "$name" || return 1
 
 	for file in "${TARGET_CONFIG_FILES[@]}"; do
 		if [ ! -f "$dir/$file" ]; then
@@ -153,16 +181,23 @@ _target_emit_file() {
 
 #_target_device_lines <target>：把 devices.txt 展开成每台设备两行。
 #  启用行 + 包覆盖行（覆盖默认为空串），platform/subtarget 取自 target.conf。
+#  先取回全部设备名、再展开，不写成 `target_devices | while ...`：
+#  管道的退出码只取最后一条命令，target_devices 的失败会被彻底吞掉；末尾再补一句
+#  return 0 更会把失败状态直接抹平，于是"设备清单缺失"看起来像"零台设备"。
 _target_device_lines() {
 	local name=${1:-}
 	local platform=${2:-}
 	local subtarget=${3:-}
-	local device
-	target_devices "$name" | while IFS= read -r device; do
+	local device devices
+	devices=$(target_devices "$name") || return 1
+	[ -n "$devices" ] || return 0
+	while IFS= read -r device; do
 		[ -n "$device" ] || continue
 		printf 'CONFIG_TARGET_DEVICE_%s_%s_DEVICE_%s=y\n' "$platform" "$subtarget" "$device"
 		printf 'CONFIG_TARGET_DEVICE_PACKAGES_%s_%s_DEVICE_%s=""\n' "$platform" "$subtarget" "$device"
-	done
+	done <<EOF
+$devices
+EOF
 	return 0
 }
 
@@ -212,17 +247,17 @@ target_load() {
 #---------------- 子命令：devices ----------------
 #打印裸设备名，一行一个，顺序同 devices.txt。
 #  跳过空行与 # 注释（允许行首空白），两端空白都剥掉：设备名会被直接拼进
-#  CONFIG_..._DEVICE_<名字>=y，多一个空格就造出一个上游不存在的符号，
-#  而这个错误要到构建时才暴露。空清单打印空、返回 0——不是错误。
+#  CONFIG_..._DEVICE_<名字>=y，多一个空格就造出一个源码库里不存在的符号，
+#  而这个错误要到构建时才暴露。
+#  文件存在但没有设备 → 打印空、返回 0（合法的「暂时不产出」声明）。
+#  文件不存在         → 声明不完整，点名文件并返回 1。
 #  不用 grep -v '^#'：那样会把"行首带空格的注释"当成设备名漏出去。
 target_devices() {
 	local name=${1:-}
 	local file line
 	_target_require_dir "$name" || return 1
+	_target_require_devices_file "$name" || return 1
 	file=$(_target_dir "$name")/devices.txt
-
-	#清单文件本身可以不存在（还没写设备），与"空清单"同义，不阻塞
-	[ -f "$file" ] || return 0
 
 	while IFS= read -r line || [ -n "$line" ]; do
 		#先剥 CR（CRLF 夹具在 macOS 与 Linux 上要读出同一个名字），再剥两端空白。
@@ -247,7 +282,7 @@ target_devices() {
 #  段序：设备行 → chip.config → packages.config → general.config。
 #  这个顺序会让 PACKAGES 段落在 MISC 之后（chip.config 里已含 MISC），是 Issue #2
 #  已知并接受的结构变化；render 不重排配置内容，也不做去重/排序/规范化——
-#  上游 .config 的段序与注释本身就是给人看的，改动它等于制造无意义的 diff。
+#  源码库 .config 的段序与注释本身就是给人看的，改动它等于制造无意义的 diff。
 #  先校验后输出：失败时调用方不能拿到半份配置。
 target_render() {
 	local name=${1:-}
@@ -257,14 +292,15 @@ target_render() {
 	#target.conf 先读：缺键属于声明不成立，比缺文件更根本
 	conf=$(_target_read_conf "$(_target_dir "$name")/target.conf") || return 1
 
-	#缺文件与"配置文件里偷偷声明设备"都在这里被挡住
-	_target_validate_configs "$name" || return 1
+	#devices.txt 缺失、三份配置文件缺失、"配置文件里偷偷声明设备"都在这里被挡住。
+	#注意校验必须发生在任何输出之前：render 的契约是失败时不给出半份配置。
+	_target_validate_declaration "$name" || return 1
 
 	dir=$(_target_dir "$name")
 	platform=$(_target_conf_get "$conf" TARGET_PLATFORM)
 	subtarget=$(_target_conf_get "$conf" TARGET_SUBTARGET)
 
-	_target_device_lines "$name" "$platform" "$subtarget"
+	_target_device_lines "$name" "$platform" "$subtarget" || return 1
 
 	for file in "${TARGET_CONFIG_FILES[@]}"; do
 		_target_emit_file "$dir/$file"
@@ -274,12 +310,13 @@ target_render() {
 }
 
 #---------------- 子命令：check ----------------
-#把"声明是否自洽、是否与上游对得上"一次查完。分层：
-#  阻塞（1）：缺目录/缺键/缺配置文件/配置文件里又声明设备——产物确定不可信。
-#  warning（0，stdout 上的 ::warning::）：设备清单为空、设备名不在符号清单里——
-#    声明可能已过时，但阻塞会让发布卡死在上游改名上。
+#把"声明是否自洽、是否与源码库对得上"一次查完。分层：
+#  阻塞（1）：缺目录/缺键/缺 devices.txt/缺配置文件/配置文件里又声明设备
+#            ——产物确定不可信。
+#  warning（0，stdout 上的 ::warning::）：设备清单为空（文件存在）、设备名不在符号清单里——
+#    声明可能已过时，但阻塞会让发布卡死在源码库改名上。
 #  warning 走 stdout：GitHub Actions 只从 stdout 收集注解，写 stderr 等于没发。
-#  <symbols> 可选：不提供就跳过符号校验（没有上游源码时也要能查自洽性）。
+#  <symbols> 可选：不提供就跳过符号校验（没有源码库时也要能查自洽性）。
 target_check() {
 	local name=${1:-}
 	local symbols=${2:-}
@@ -288,9 +325,11 @@ target_check() {
 	dir=$(_target_dir "$name")
 	devices_file="$dir/devices.txt"
 
-	#先做全部阻塞校验：声明不成立时不应再报衍生问题，否则根因被淹没
+	#先做全部阻塞校验：声明不成立时不应再报衍生问题，否则根因被淹没。
+	#devices.txt 缺失在这里就被挡住——它不能落到下面那条"设备清单为空"的 warning 上，
+	#否则"忘了提交清单"会被降级成一句可忽略的提示。
 	_target_read_conf "$dir/target.conf" > /dev/null || return 1
-	_target_validate_configs "$name" || return 1
+	_target_validate_declaration "$name" || return 1
 
 	#给了清单却读不到，是用法/环境错误，不能当成"没给清单"静默放过
 	if [ -n "$symbols" ] && [ ! -f "$symbols" ]; then
@@ -298,24 +337,31 @@ target_check() {
 		return 1
 	fi
 
-	#设备清单为空：合法但可疑，发 warning
-	local device_count
-	device_count=$(target_devices "$name" | grep -c . || true)
+	#设备清单存在但没有设备：合法但可疑，发 warning。
+	#grep -c 在零匹配时返回 1，必须 || true，否则 set -e 会把它当成失败；
+	#但 target_devices 自己的失败**不能**被同一个 || true 吞掉，所以先单独取回来。
+	local device_count devices
+	devices=$(target_devices "$name") || return 1
+	if [ -n "$devices" ]; then
+		device_count=$(printf '%s\n' "$devices" | grep -c . || true)
+	else
+		device_count=0
+	fi
 	if [ "$device_count" -eq 0 ]; then
 		printf '::warning::%s: 设备清单为空，这个 target 不会产出任何固件\n' "$(_target_relpath "$devices_file")"
 	fi
 
-	#设备名不在上游符号清单里：可能是上游改名，也可能是本仓库写错
+	#设备名不在源码库符号清单里：可能是源码库改名，也可能是本仓库写错
 	if [ -n "$symbols" ] && [ "$device_count" -gt 0 ]; then
 		local device
 		while IFS= read -r device; do
 			[ -n "$device" ] || continue
 			if ! grep -q -F "DEVICE_${device}=" "$symbols"; then
-				printf '::warning::%s: 设备 %s 不在符号清单 %s 里，可能是上游改名或本仓库写错\n' \
+				printf '::warning::%s: 设备 %s 不在符号清单 %s 里，可能是源码库改名或本仓库写错\n' \
 					"$(_target_relpath "$devices_file")" "$device" "$(_target_relpath "$symbols")"
 			fi
 		done <<EOF
-$(target_devices "$name")
+$devices
 EOF
 	fi
 

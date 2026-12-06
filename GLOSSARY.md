@@ -13,7 +13,7 @@ _Avoid_: 平台, config, 分支
 _Avoid_: target（OpenWrt 意义上的 target，不要用此词）, profile, 机型
 
 **源码库（source）**:
-**target** 所编译的上游仓库，由仓库地址与分支确定。它不是独立实体，只是 **target** 的一项声明。多个 **target** 可以指向同一个**源码库**，且各自独立声明——重复是刻意的，不是待消除的冗余。
+**target** 所编译的那份源码仓库，由仓库地址与分支确定。它不是独立实体，只是 **target** 的一项声明。多个 **target** 可以指向同一个**源码库**，且各自独立声明——重复是刻意的，不是待消除的冗余。
 _Avoid_: repo, upstream, 上游
 
 **平台（platform）**:
