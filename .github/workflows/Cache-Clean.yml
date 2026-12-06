@@ -9,6 +9,12 @@ on:
   #   - cron: 0 20 * * 0
   #手动清理
   workflow_dispatch:
+    inputs:
+      PREFIX:
+        description: '缓存前缀，留空清理全部'
+        required: false
+        type: string
+        default: ''
 
 permissions: write-all
 
@@ -23,4 +29,8 @@ jobs:
         uses: actions/checkout@main
 
       - name: Cache Clean
-        run: gh cache delete --all
+        env:
+          GH_REPO: ${{github.repository}}
+          WRT_CACHE_PREFIX: ${{inputs.PREFIX}}
+        run: |
+          $GITHUB_WORKSPACE/.github/scripts/prune-cache.sh "$WRT_CACHE_PREFIX"
