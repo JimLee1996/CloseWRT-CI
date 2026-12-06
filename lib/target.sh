@@ -7,15 +7,21 @@
 #  target.conf 缺键、配置文件缺失、配置里偷偷声明设备、设备名写错、设备清单为空。
 #
 #契约（CLI，已被 workflow 固定，不要改）：
+#  bash lib/target.sh list                          # 打印全部 target 名，一行一个（零参数）
 #  bash lib/target.sh load    <target>              # 打印四个变量，key=value 每行一个
 #  bash lib/target.sh devices <target>              # 打印启用的裸设备名，一行一个
 #  bash lib/target.sh render  <target>              # 打印完整 .config 片段到 stdout
 #  bash lib/target.sh check   <target> [<symbols>]  # 校验，见 target_check
 #
+#`list` 是"有哪些 target"的唯一答案：CI 的矩阵与选择串解析都从它取，不再另抄一份名单。
+#它列的是**目录名**（不是路径），顺序固定为 LC_ALL=C sort——文件系统给出的目录序
+#在不同机器上不一样，不排序会让同一份仓库在两台机器上列出两种顺序。
+#它不接受 <target>：它列的是全部；静默忽略参数会让 `list mt7981` 看起来"查了 mt7981"。
+#
 #退出码：
 #  0 成功（允许有 ::warning::）
 #  1 前置失败：目录缺失、target.conf 缺键、配置文件缺失或含被禁止的设备声明
-#  2 用法错误：子命令未知、参数个数不对、target 名不像目录名
+#  2 用法错误：子命令未知、参数个数不对、target 名不像目录名、list 带了参数
 #
 #失败处理分层（与父规格一致）：
 #  - 声明本身不成立（缺键/缺文件/两处声明设备）→ 阻塞，退出码 1。
@@ -236,6 +242,33 @@ _target_read_conf() {
 	)
 }
 
+#---------------- 子命令：list ----------------
+#打印 targets/ 下的目录名，一行一个，顺序固定为 LC_ALL=C sort。
+#  只认根下一级的**目录**：targets/README.md 是文档，不是 target；target 内部的
+#  scripts/ 等子目录也不属于这一层。glob 天然不匹配隐藏目录（.git 之类），无需额外过滤。
+#  空根 → 打印空、返回 0：一个 target 都没有是合法状态，由调用方决定要不要报错。
+#  根不存在 → 返回 1：targets/ 整个丢了与"没有 target"是两件事，不能混为一谈——
+#    混了以后 CI 会拿一张空矩阵去跑，以"没有要编译的目标"的样子全绿结束。
+#  先收集再排序，不写成 `for ... done | sort`：管道的退出码只取最后一条命令，
+#  循环里的失败会被 sort 的 0 掩盖。这里唯一的失败源（根缺失）在循环之前就判掉了。
+target_list() {
+	local root=${TARGETS_DIR:-}
+	local path names=""
+	if [ ! -d "$root" ]; then
+		printf '%s: target 根目录不存在\n' "$(_target_relpath "$root")" >&2
+		return 1
+	fi
+
+	for path in "$root"/*; do
+		[ -d "$path" ] || continue
+		names="$names${path##*/}"$'\n'
+	done
+
+	[ -n "$names" ] || return 0
+	printf '%s' "$names" | LC_ALL=C sort
+	return 0
+}
+
 #---------------- 子命令：load ----------------
 #打印四个 key=value。成功 0；目录缺失或任一键缺失/为空 → 1。
 target_load() {
@@ -377,10 +410,21 @@ _target_cli_main() {
 	fi
 
 	case $command in
+		#list 列的是全部 target，所以它没有 <target> 参数。多给一个就说明调用方
+		#把命令写错了（例如想调 load 却写成 list），静默忽略会让它看起来成功了。
+		list)
+			if [ "$#" -gt 0 ]; then
+				printf '子命令 list 不接受参数（它列的是全部 target）\n' >&2
+				return 2
+			fi
+			target_list
+			return $?
+			;;
 		load | devices | render | check)
 			;;
 		'')
-			printf '用法：%s {load|devices|render|check} <target> [<symbols>]\n' "${BASH_SOURCE[0]}" >&2
+			printf '用法：%s list\n' "${BASH_SOURCE[0]}" >&2
+			printf '      %s {load|devices|render|check} <target> [<symbols>]\n' "${BASH_SOURCE[0]}" >&2
 			return 2
 			;;
 		*)
