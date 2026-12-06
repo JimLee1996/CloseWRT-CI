@@ -10,6 +10,9 @@
 
 # CloseWRT-CI
 
+本项目把「一条源码线 + 一套配置」打包成一个**构建目标（target）**，一个目标一个目录，
+全部放在 `targets/` 下。要看清一次构建做了什么，读一个目录就够了。
+
 源码：
 
 https://github.com/chasey-dev/immortalwrt-mt798x-rebase.git
@@ -24,7 +27,12 @@ https://github.com/VIKINGYFY/UBOOT-CI/releases
 
 # 注意
 
-本项目仅支持编译带有defconfig目录的MTK SDK闭源项目。
+本项目支持由 `targets/<name>/target.conf` 声明了**平台**（`TARGET_PLATFORM`）与
+**子平台**（`TARGET_SUBTARGET`）的源码线。子平台必须显式写出：省略时源码库内部的 kconfig
+会静默落到 `SUBTARGETS` 的第一项，编出一台毫不相干的机器，而编译全程零报错。
+
+配置的唯一来源是 `targets/<name>/` 下的文件。改配置就是改目录，不需要动 workflow；
+新增设备只改 `devices.txt` 一行。细节见 [targets/README.md](targets/README.md)。
 
 # 固件简要说明
 
@@ -34,11 +42,33 @@ https://github.com/VIKINGYFY/UBOOT-CI/releases
 
 # 目录简要说明
 
-workflows——自定义CI配置
+**一个目录一个构建目标。**
 
-Scripts——自定义脚本
+`targets/`——构建目标。每个子目录是一个 target，目录名就是它的名字，目录内自述源码库、
+平台与子平台、启用的设备、配置和配置前后的脚本。**新增设备或新增 target 请从这里开始**：
+[targets/README.md](targets/README.md)
 
-Config——自定义配置
+`lib/`——target 声明的读取与配置渲染（`lib/target.sh`）。workflow 只通过它取用配置，
+不自己解析任何一份配置文件。
 
-#
+`tests/`——测试。纯 bash，不需要 bats、shellcheck 或网络。
+
+`.github/`——CI 配置（workflow 与构建主机准备脚本）。
+
+`docs/adr/`——架构决策记录；`GLOSSARY.md`——术语表（target、设备、平台、子平台等）。
+
+# 测试
+
+```sh
+bash tests/run.sh
+```
+
+每个用例输出 `ok - <名字>` 或 `not ok - <名字>`，末尾汇总。提交前必须全绿。
+
+单独查一个 target 的声明是否自洽：
+
+```sh
+bash lib/target.sh check <target>
+```
+
 [![Stargazers over time](https://starchart.cc/VIKINGYFY/CloseWRT-CI.svg?variant=adaptive)](https://starchart.cc/VIKINGYFY/CloseWRT-CI)
