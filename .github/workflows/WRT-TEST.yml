@@ -18,14 +18,16 @@ on:
           - mt7981
           - mt7986
       SOURCE:
-        default: 'Yuzhii0718/immortalwrt-mt798x-6.6-padavanonly'
+        description: '源码库。默认值与 targets/mt7981、targets/mt7986 的声明一致，切到其他 target 时请同步调整。'
+        default: 'chasey-dev/immortalwrt-mt798x-rebase'
         required: true
         type: choice
         options:
-         - Yuzhii0718/immortalwrt-mt798x-6.6-padavanonly
          - chasey-dev/immortalwrt-mt798x-rebase
+         - Yuzhii0718/immortalwrt-mt798x-6.6-padavanonly
       BRANCH:
-        default: 'openwrt-24.10-6.6'
+        description: '源码分支。默认值与 targets/mt7981、targets/mt7986 的声明一致，切到其他 target 时请同步调整。'
+        default: '25.12'
         required: true
         type: string
       PACKAGE:

@@ -149,6 +149,61 @@ grep -q 'WRT_TARGET: \${{inputs\.TARGET}}' "$TEST_WF" || {
 	exit 1
 }
 
+#1e. WRT-TEST.yml 的 SOURCE/BRANCH 默认值必须与 target.conf 的声明一致。
+#为什么值得一条测试：这两个默认值一旦与声明不符，手动触发 WRT-TEST（开发期最常用的
+#入口）每次都会触发漂移告警。一条永远在响的告警等于没有告警——真漂移时没人会注意。
+#期望值从 target.conf 现读、不硬编码：将来改了 target.conf 却忘了改 workflow，
+#这条断言必须变红，否则它只是在复述自己。
+#
+#注意单一默认值能同时满足所有 target 的前提是"各 target 声明相同"。前提不成立时
+#这里先失败并说明原因，而不是让 workflow 悄悄偏向其中一个。
+test_default() {
+	#test_default <输入名>：从 WRT-TEST.yml 取该输入的 default 值
+	sed -n "/^      $1:\$/,/^      [A-Z]/p" "$TEST_WF" \
+		| sed -n "s/^        default: '\(.*\)'\$/\\1/p" \
+		| head -n 1
+}
+
+CONF_SOURCES=""
+CONF_BRANCHES=""
+for target in mt7981 mt7986; do
+	conf="$REPO_ROOT/targets/$target/target.conf"
+	if [ ! -f "$conf" ]; then
+		printf 'not ok - %s 不存在\n' "${conf#"$REPO_ROOT"/}" >&2
+		exit 1
+	fi
+	#从 target.conf 里按名取值（shell 赋值格式，与 lib/target.sh 的读取契约一致）
+	source_val=$(sed -n 's/^TARGET_SOURCE="\(.*\)"$/\1/p' "$conf")
+	branch_val=$(sed -n 's/^TARGET_BRANCH="\(.*\)"$/\1/p' "$conf")
+	if [ -z "$source_val" ] || [ -z "$branch_val" ]; then
+		printf 'not ok - targets/%s/target.conf 读不出 TARGET_SOURCE/TARGET_BRANCH\n' "$target" >&2
+		exit 1
+	fi
+	CONF_SOURCES="$CONF_SOURCES$source_val"$'\n'
+	CONF_BRANCHES="$CONF_BRANCHES$branch_val"$'\n'
+done
+
+UNIQ_SOURCES=$(printf '%s' "$CONF_SOURCES" | sort -u | sed '/^$/d')
+UNIQ_BRANCHES=$(printf '%s' "$CONF_BRANCHES" | sort -u | sed '/^$/d')
+if [ "$(printf '%s\n' "$UNIQ_SOURCES" | wc -l | tr -d ' ')" != "1" ] \
+	|| [ "$(printf '%s\n' "$UNIQ_BRANCHES" | wc -l | tr -d ' ')" != "1" ]; then
+	printf 'not ok - 各 target 的 TARGET_SOURCE/TARGET_BRANCH 已不一致，WRT-TEST.yml 的单一默认值不再够用：\n%s%s' \
+		"$CONF_SOURCES" "$CONF_BRANCHES" >&2
+	exit 1
+fi
+
+WF_SOURCE=$(test_default SOURCE)
+WF_BRANCH=$(test_default BRANCH)
+if [ -z "$WF_SOURCE" ] || [ -z "$WF_BRANCH" ]; then
+	printf 'not ok - WRT-TEST.yml 的 SOURCE/BRANCH 缺少 default（实际 "%s" / "%s"）\n' \
+		"$WF_SOURCE" "$WF_BRANCH" >&2
+	exit 1
+fi
+assert_eq "$UNIQ_SOURCES" "$WF_SOURCE" \
+	'WRT-TEST.yml 的 SOURCE 默认值应当等于 targets/*/target.conf 的 TARGET_SOURCE'
+assert_eq "$UNIQ_BRANCHES" "$WF_BRANCH" \
+	'WRT-TEST.yml 的 BRANCH 默认值应当等于 targets/*/target.conf 的 TARGET_BRANCH'
+
 #---------------- 2. Initialization Values：声明驱动，缺声明即阻塞 ----------------
 #这一段真的执行 workflow 里那段 shell（bash -e，与 GitHub Actions 的默认 shell 一致），
 #桩环境只提供 $GITHUB_ENV / $GITHUB_OUTPUT / $GITHUB_WORKSPACE 与矩阵传参。
@@ -342,6 +397,54 @@ grep -q 'find ./bin/targets/ -type f -iname "\*\$WRT_PLATFORM\*"' "$CORE" || {
 }
 grep -q '平台：\${{env\.WRT_PLATFORM}}' "$CORE" || {
 	printf 'not ok - 发布说明的"平台"应当取 WRT_PLATFORM\n' >&2
+	exit 1
+}
+
+#---------------- 6b. env.WRT_* 引用不得悬空 ----------------
+#改名最容易漏的地方不是赋值，是**引用**：${{env.WRT_CONFIG}} 在变量被删掉之后
+#不会报错，只会渲染成空串。发布说明里出现"配置："后面什么都没有，或者 tag_name
+#变成 "----" 这种，编译是绿的、错误在发布页上才看得见。
+#
+#这里做的是"引用 ⊆ 定义"的检查：WRT-CORE.yml 里出现的每个 env.WRT_X 都必须有来源——
+#要么在文件顶部的 env: 块里，要么由某个 step 写进 $GITHUB_ENV。GITHUB_TOKEN 之类的
+#上下文变量不在检查范围内（只看 WRT_ 前缀）。
+ENV_DEFINED=$(
+	{
+		#顶部 env: 块里的键
+		awk '/^env:/{f=1;next} /^jobs:/{f=0} f' "$CORE" | sed -n 's/^  \(WRT_[A-Z_]*\):.*$/\1/p'
+		#各 step 写进 $GITHUB_ENV 的键（echo "WRT_X=..." >> $GITHUB_ENV）
+		grep -o 'echo "WRT_[A-Z_]*=' "$CORE" | sed 's/^echo "//;s/=$//'
+	} | sort -u
+)
+ENV_REFERENCED=$(grep -o 'env\.WRT_[A-Z_]*' "$CORE" | sed 's/^env\.//' | sort -u)
+
+DANGLING=""
+for name in $ENV_REFERENCED; do
+	case $'\n'"$ENV_DEFINED"$'\n' in
+		*$'\n'"$name"$'\n'*) ;;
+		*) DANGLING="$DANGLING$name"$'\n' ;;
+	esac
+done
+if [ -n "$DANGLING" ]; then
+	printf 'not ok - WRT-CORE.yml 引用了未定义的 env 变量（会渲染成空串）：\n%s' "$DANGLING" >&2
+	printf '#   已定义：%s\n' "$(printf '%s' "$ENV_DEFINED" | tr '\n' ' ')" >&2
+	exit 1
+fi
+
+#发布说明里的"配置/平台"两行必须指向仍然存在的变量。
+#env.WRT_CONFIG 已被删除，任何残留都会渲染成空——这正是上面那条检查想拦的情况，
+#但这里单独钉一次，因为它的用户可见后果最直接（发布页上写着"配置："然后空白）。
+if hits=$(grep -n 'env\.WRT_CONFIG' "$CORE" 2> /dev/null); then
+	printf 'not ok - 仍有对已删除变量 env.WRT_CONFIG 的引用：\n%s\n' "$hits" >&2
+	exit 1
+fi
+grep -q '配置：\${{env\.WRT_TARGET}}' "$CORE" || {
+	printf 'not ok - 发布说明的"配置"应当取 WRT_TARGET\n' >&2
+	exit 1
+}
+#上传的配置文件按 target 命名（原实现用 $WRT_CONFIG，语义上正是"构建目标"）
+grep -q 'cp -f \./\.config \./upload/Config-"\$WRT_TARGET"' "$CORE" || {
+	printf 'not ok - 上传的配置文件应当按 WRT_TARGET 命名\n' >&2
 	exit 1
 }
 
