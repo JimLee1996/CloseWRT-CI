@@ -1,0 +1,4 @@
+# 夹具：一份"上游符号清单"的替身，只含本仓库真实存在的设备名。
+# check 用它判断 devices.txt 里的设备名在上游是否真的存在。
+
+CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_zhao_7981r128-mtkuboot=y
