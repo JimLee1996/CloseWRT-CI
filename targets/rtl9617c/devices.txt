@@ -1,0 +1,10 @@
+# 设备清单：每行一个裸设备名，不带 rtl9617c_generic_DEVICE_ 前缀。
+# 空行和 # 注释会被忽略。
+
+# 天翼 TYFZA1（Realtek RTL9617C，四个变体共用同一份配置）
+# ASIC 与非 ASIC 的区别是 FTTR 光口前端：ASIC 为 UMM1001M 硬连线（仅 MDIO，地址 0x0f，无 SPI），
+# 非 ASIC 为 realtek,cane-fttr-fpga（走 SPI）。两者固件不通用，必须各自成行。
+tianyi_tyfza1_2p5g
+tianyi_tyfza1_4ge
+tianyi_tyfza1_2p5g_asic
+tianyi_tyfza1_4ge_asic

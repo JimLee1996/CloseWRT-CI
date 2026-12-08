@@ -101,8 +101,23 @@ target 的手里。
   `CONFIG_TARGET_ROOTFS_INITRAMFS=y`），它的同步同样靠"两份都改"的人工纪律，以及 `render` 之后
   逐行核对。
 
-- 新增 target 时从复制现有目录开始（见 `targets/README.md` 第 4 节），复制本身就是本 ADR 的
-  落地方式：重复是默认动作，不需要额外决策。
+### 已记录的偏离
+
+**`targets/rtl9617c/`（2026-12 新增，Realtek RTL9617C 源码线）** —— 按上面最后一条记录。
+
+| 文件 | 偏离内容 | 原因 |
+|---|---|---|
+| `scripts/post-config.sh` | 删掉 6 条 FIX：`remove-attendedsysupgrade`、`theme-argon`、`theme-aurora`、`mini-diskmanager`、`luci-app-frpc`、`sing-box` | 在新源码库上全是空转：守卫路径恒缺、或 sed 模式匹配不到任何行。留着只会每次构建刷一串 `::warning::`，把真正有用的告警淹掉。逐条理由写在脚本注释里。 |
+| `scripts/post-config.sh` | `mtwifi-ssid` → `mac80211-ssid`，改在 `package/network/config/wifi-scripts/files/lib/wifi/mac80211.uc` | 新源码库没有 MTK 的 `mtwifi-cfg-ucode`，默认 SSID/加密由 wifi-scripts 生成。 |
+| `scripts/pre-config.sh` | 增加一次 `./feeds/rtl9617c/apply-luci-patches.sh` 调用（裸 `if ! … fi`，不包 `FIX`） | 该源码线的特色步骤：给 `feeds/luci` 打补丁，让 LuCI 首页展示 SoC 温度与 TRNG 熵源。不能包 `FIX`——它正常工作时必然改写守卫路径下的文件，会被判成"无变化"。 |
+| `scripts/pre-config.sh` | `UPDATE_PACKAGE "easytier"` 保留不动 | 与 MTK 两份相同：`luci-app-easytier` 不在任何 feed 里，靠这一步取源码。 |
+
+`general.config` 同样有偏离（`CONFIG_PACKAGE_luci=y`、`CONFIG_LUCI_LANG_zh_Hans=y` 显式写出），
+原因见该文件内的注释：新源码库的 `include/target.mk` 把 `DEFAULT_PACKAGES.tweak` 那一组注释掉了，
+`luci` / `default-settings-chn` / `cpufreq` 都没有隐式来源。
+
+新增 target 时从复制现有目录开始（见 `targets/README.md` 第 4 节），复制本身就是本 ADR 的
+落地方式：重复是默认动作，不需要额外决策。
 
 ## 相关
 

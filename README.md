@@ -12,10 +12,15 @@
 |---|---|---|---|---|
 | [`mt7981`](targets/mt7981/target.conf) | `chasey-dev/immortalwrt-mt798x-rebase` | `25.12` | `mediatek` / `filogic` | `zhao_7981r128-mtkuboot` |
 | [`mt7986`](targets/mt7986/target.conf) | 同上 | `25.12` | `mediatek` / `filogic` | `netcore_n60-pro-mtkuboot`、`netcore_n60-pro` |
+| [`rtl9617c`](targets/rtl9617c/target.conf) | `crysister/rtl9617c-immortalwrt` | `master` | `rtl9617c` / `generic` | `tianyi_tyfza1_2p5g`、`tianyi_tyfza1_4ge`、`tianyi_tyfza1_2p5g_asic`、`tianyi_tyfza1_4ge_asic` |
 
 一款芯片一个 target，即使两者落在同一个子平台：`CONFIG_MTK_FIRST_IF_MT7981` 与
 `CONFIG_MTK_FIRST_IF_MT7986` 在源码库的同一个 `choice` 里互斥，一份配置只能服务一款芯片
-（[ADR-0002](docs/adr/0002-one-target-per-chip.md)）。
+（[ADR-0002](docs/adr/0002-one-target-per-chip.md)）。`rtl9617c` 是 Realtek 的 PON 网关芯片，
+源码线独立、配置无从共用，同样自成一个 target。
+
+一个机型因硬件差异分出的可独立刷入的版本（如 TYFZA1 的 ASIC / 非 ASIC）是**变体**，
+每个变体在 `devices.txt` 里各占一行，见 [GLOSSARY.md](GLOSSARY.md)。
 
 **新增一台设备只改 `devices.txt` 一行；新增一条源码线只加一个目录。两种情况都不用动 workflow。**
 
@@ -27,7 +32,7 @@ lib/              target 声明的读取与配置渲染（target.sh）、修补�
 .github/          workflow（CWRT-ALL / WRT-CORE / Clean）与构建主机准备脚本
 docs/adr/         架构决策记录
 docs/agents/      协作约定（issue 跟踪、triage 标签、领域文档）
-GLOSSARY.md       术语表：target / 设备 / 源码库 / 平台 / 子平台
+GLOSSARY.md       术语表：target / 设备 / 变体 / 源码库 / 平台 / 子平台
 AGENTS.md         给自动化 agent 的仓库约定
 ```
 
