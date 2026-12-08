@@ -123,13 +123,19 @@ cp -r targets/mt7981 targets/<新名>
 
 **② `devices.txt`** —— 清空重写。复制来的设备名属于上一个 target 的芯片，在这里全部无效。
 
-**③ `chip.config`** —— 改动最大的一份。至少这几处必须跟着芯片改：
+**③ `chip.config`** —— 改动最大的一份。第一行 `CONFIG_TARGET_<平台>_<子平台>=y` 跟着平台/子平台改；
+其余按源码线分两种：
 
-- `CONFIG_TARGET_<平台>_<子平台>=y`（文件开头）
+MTK 源码线至少这几处必须跟着芯片改：
+
 - `CONFIG_MTK_FIRST_IF_<芯片>=y`（真正生效的芯片开关）
 - `CONFIG_MTK_CHIP_<芯片>=y`（无效写法，但要留着，见第 5 节）
 - `CONFIG_WARP_CHIPSET="<芯片>"` 与 `CONFIG_WARP_VERSION=<n>`（见第 5 节）
 - KMODS / WIFI OPTIONS 里所有带芯片型号的符号
+
+非 MTK 源码线（如 `rtl9617c`）没有 `CONFIG_MTK_*` / `CONFIG_WARP_*` 这些符号，要删的是复制过来的
+MTK 专属内容：WIFI 配置段、只在上游 MTK 平台存在的 kmod。判据只有一条——**这个符号在新源码库里
+存在吗**。删了不存在的符号不会报错，留着才会让配置漂移时说不清哪行是有效声明。
 
 **④ `packages.config`** —— 通常可以直接沿用。只有新源码库缺某个包时才需要删对应行；
 删了不存在的包不会报错，但会让产物少一个功能。
@@ -255,7 +261,7 @@ workflow 的 `Update Feeds` 步骤里有同样的注释，两处说的是同一�
 **真要改 feeds，唯一入口是 `targets/<name>/scripts/pre-config.sh`**：它跑在 feeds 更新之后，
 改动留在 target 自己的目录里，看得见、可回滚、不波及别的 target。不要去改 workflow 里那一步。
 
-## 8. 为什么两个 target 的脚本逐字节相同
+## 8. 为什么 target 之间会逐字节重复
 
 `targets/mt7981/scripts/pre-config.sh` 与 `targets/mt7986/scripts/pre-config.sh` 逐字节相同，
 `post-config.sh` 同理；两份 `general.config` 也完全相同。
@@ -274,6 +280,11 @@ diff targets/mt7981/scripts/post-config.sh  targets/mt7986/scripts/post-config.s
 
 两条都无输出即为同步。若将来某个 target 确实需要不同行为，那就让它不同，并在 ADR-0003 里记录偏离
 （哪个 target、为什么、偏离了什么）——差异是被允许的，忘记同步才是要防的。
+
+`targets/rtl9617c/` 就是第一个这样偏离的 target：它是非 MTK 源码线，脚本与配置都**不**逐字节相同。
+逐条理由记在 [ADR-0003](../docs/adr/0003-repeat-is-deliberate.md) 的"已记录的偏离"一节。上面那两条
+`diff` 只覆盖 mt7981 与 mt7986；再新增 target 时，把 `diff` 的两边换成"新目录 vs 它复制自的那个目录"，
+每一处差异都应当能在 ADR-0003 里查到理由。
 
 ## 9. 怎么本地验证
 
@@ -303,7 +314,8 @@ bash lib/target.sh render <target>
 
 1. 开头两行是每台设备一对的 `CONFIG_TARGET_DEVICE_*` / `CONFIG_TARGET_DEVICE_PACKAGES_*=""`，
    设备数量与 `devices.txt` 一致。
-2. `CONFIG_MTK_FIRST_IF_*`、`CONFIG_WARP_CHIPSET`、`CONFIG_WARP_VERSION` 三个符号存在且取值正确。
+2. MTK target 看 `CONFIG_MTK_FIRST_IF_*`、`CONFIG_WARP_CHIPSET`、`CONFIG_WARP_VERSION` 三个符号
+   存在且取值正确；非 MTK target 反过来看——这三个符号**不应当**出现，出现了说明复制时没删干净。
 3. 每一段的内容与对应的 `*.config` 逐行一致。`render` **不做**去重、排序、规范化——它原样拼接，
    只在一个文件末尾缺换行时补一个换行（避免两份配置的末行与首行粘成一行）。
    所以"输出里少了某行"就是"文件里少了某行"，不会是被 `render` 吃掉的。

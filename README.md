@@ -17,7 +17,8 @@
 一款芯片一个 target，即使两者落在同一个子平台：`CONFIG_MTK_FIRST_IF_MT7981` 与
 `CONFIG_MTK_FIRST_IF_MT7986` 在源码库的同一个 `choice` 里互斥，一份配置只能服务一款芯片
 （[ADR-0002](docs/adr/0002-one-target-per-chip.md)）。`rtl9617c` 是 Realtek 的 PON 网关芯片，
-源码线独立、配置无从共用，同样自成一个 target。
+源码线独立、配置无从共用，同样自成一个 target——它也是仓库第一条 aarch64 / 非 MTK 源码线，
+前面两个都是 MTK 的 `mediatek` / `filogic`，所以 ADR-0002 在非 MTK 语境下的第一个例子就是它。
 
 一个机型因硬件差异分出的可独立刷入的版本（如 TYFZA1 的 ASIC / 非 ASIC）是**变体**，
 每个变体在 `devices.txt` 里各占一行，见 [GLOSSARY.md](GLOSSARY.md)。
