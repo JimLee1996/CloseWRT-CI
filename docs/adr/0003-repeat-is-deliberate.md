@@ -127,7 +127,27 @@ target 的手里。
 - `CONFIG_TARGET_ROOTFS_INITRAMFS=n` 补了说明注释——新源码库把 `ramdisk` 列进了 `FEATURES`，
   不覆盖则默认 `y`。
 
+**`targets/an7581/`（2026-12 新增，Airoha AN7581 源码线 `JimLee1996/ponwrt@selfbuild`）** ——
+同样是整目录复制再逐条改。这条源码线是仓库第一条非 MTK 的 `airoha` 平台，且它的默认配置
+来自一份完整的 `.config`，不能照抄。
+
+| 文件 | 偏离内容 | 原因 |
+|---|---|---|
+| `chip.config` | 不带任何 `CONFIG_MTK_*` / `CONFIG_WARP_*` / mtwifi 段 | 这些符号在 airoha 源码库里不存在，留着只会让配置漂移时说不清哪行有效。 |
+| `chip.config` | 内核 / 工具链段沿用仓库标准集，不跟 ponwrt 的默认值 | ponwrt 默认开 `GDB`、`KERNEL_KEYS`、`KERNEL_BLK_DEV_THROTTLING`、`PKG_CHECK_FORMAT_SECURITY`、`OPENSSL_PREFER_CHACHA_OVER_GCM`；本仓库其它 target 一律不开。这些是全局构建偏好而非 AN7581 的硬件需求，跟随仓库标准才能让四个 target 的产物可比。 |
+| `packages.config` | 全局不选 WiFi / NPU 包，只选 PON 栈与基础工具 | HM2004-DU 的 `kmod-mt7915e` / `kmod-mt7916-firmware` / `wpad-openssl` 由源码库 `image.mk` 的 `DEVICE_PACKAGES` 提供；全局选会让不带无线的 XG-040G-MD 也背上这些包。 |
+| `scripts/pre-config.sh` | 删掉 `apply-luci-patches.sh` 调用与 `rtl9617c-wfo-firmware-size` 修补 | 两者都是 rtl9617c 源码线专属，ponwrt 上没有对应文件。 |
+| `scripts/pre-config.sh` | 保留 `UPDATE_PACKAGE "easytier"` | 与其它 target 相同：`luci-app-easytier` 不在任何 feed 里，靠这一步取源码；整仓移入 `package/` 后，包扫描深度能同时索引 `easytier/` 与 `luci-app-easytier/`。 |
+| `scripts/post-config.sh` | 删掉 7 条 FIX：`remove-attendedsysupgrade`、`theme-argon`、`theme-aurora`、`mini-diskmanager`、`luci-app-frpc`、`rust`、`tailscale` | 在 ponwrt 上全是空转：守卫路径恒缺、或 sed 模式匹配不到任何行。逐条理由写在脚本注释里。 |
+| `scripts/post-config.sh` | `mtwifi-ssid` → `mac80211-ssid`，改在 `package/network/config/wifi-scripts/files/lib/wifi/mac80211.uc` | ponwrt 没有 MTK 的 `mtwifi-cfg-ucode`，默认 SSID/加密由 wifi-scripts 生成。 |
+| `scripts/post-config.sh` | 新增 `config-generate-timezone` / `config-generate-zonename` | ponwrt 默认 `GMT0` / `UTC`，本仓库统一为 `CST-8` / `Asia/Shanghai`；两条一起改，避免 LuCI 显示不一致的值。 |
+| `scripts/post-config.sh` | 不带上游的 WED / NPU 兼容补丁 | `selfbuild` 自带这些补丁（`target/linux/airoha/patches-*` 与 994/995 系列），本仓库再打一遍会与上游冲突，也让这条源码线的行为散落在两个仓库里。 |
+| `general.config` | 显式写 `luci` 与 `LUCI_LANG_zh_Hans`，并开 `CONFIG_TARGET_ROOTFS_INITRAMFS=y` | ponwrt 把 `DEFAULT_PACKAGES.tweak` 注释掉了，LuCI 没有隐式来源；`default-settings-chn` 依赖 `@LUCI_LANG_zh_Hans`。`INITRAMFS=y` 是因为 `image.mk` 用 `-recovery.itb` 作 initramfs 后缀，不打开就没有恢复镜像。 |
+| `general.config` | 四个 `CONFIG_SIGN_*` 全关，保留 `CONFIG_USE_APK=y` | 理由见 [ADR-0008](0008-disable-image-signing.md)。 |
+
 ## 相关
 
 - [ADR-0001](0001-target-as-build-unit.md)：target 是构建单位。
 - [ADR-0002](0002-one-target-per-chip.md)：一款芯片一个 target。
+- [ADR-0008](0008-disable-image-signing.md)：an7581 关闭签名的理由。
+- [ADR-0009](0009-ubuntu-2404-and-host-in-cache-key.md)：构建主机与缓存键的调整。

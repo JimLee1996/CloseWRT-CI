@@ -50,7 +50,9 @@ gcc 版本、binutils 版本、C 库、`toolchain/` 下的补丁才是它的输�
 ./wrt/build_dir/toolchain-*
 ```
 
-键是 `toolchain-<源码库>-<分支>-<指纹>`，指纹由 `.github/scripts/toolchain-fingerprint.sh` 计算：
+键是 `toolchain-<源码库>-<分支>-<指纹>`，指纹由 `.github/scripts/toolchain-fingerprint.sh` 计算
+（[ADR-0009](0009-ubuntu-2404-and-host-in-cache-key.md) 之后，键里还带一段构建主机标识：
+`toolchain-<源码库>-<分支>-<主机>-<指纹>`）：
 
 ```
 <ARCH>-<CPU_TYPE>-<GCC_VERSION>-<BINUTILS_VERSION>-<LIBC>-<build_version>-<toolchain/ 内容哈希>

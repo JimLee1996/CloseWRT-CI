@@ -13,6 +13,7 @@
 | [`mt7981`](targets/mt7981/target.conf) | `chasey-dev/immortalwrt-mt798x-rebase` | `25.12` | `mediatek` / `filogic` | `zhao_7981r128-mtkuboot` |
 | [`mt7986`](targets/mt7986/target.conf) | 同上 | `25.12` | `mediatek` / `filogic` | `netcore_n60-pro-mtkuboot`、`netcore_n60-pro` |
 | [`rtl9617c`](targets/rtl9617c/target.conf) | `crysister/rtl9617c-immortalwrt` | `master` | `rtl9617c` / `generic` | `tianyi_tyfza1_2p5g`、`tianyi_tyfza1_4ge`、`tianyi_tyfza1_2p5g_asic`、`tianyi_tyfza1_4ge_asic` |
+| [`an7581`](targets/an7581/target.conf) | `JimLee1996/ponwrt` | `selfbuild` | `airoha` / `an7581` | `h3c_hm2004-du`、`nokia_xg-040g-md-ubi` |
 
 一款芯片一个 target，即使两者落在同一个子平台：`CONFIG_MTK_FIRST_IF_MT7981` 与
 `CONFIG_MTK_FIRST_IF_MT7986` 在源码库的同一个 `choice` 里互斥，一份配置只能服务一款芯片
@@ -22,6 +23,13 @@
 
 一个机型因硬件差异分出的可独立刷入的版本（如 TYFZA1 的 ASIC / 非 ASIC）是**变体**，
 每个变体在 `devices.txt` 里各占一行，见 [GLOSSARY.md](GLOSSARY.md)。
+
+`an7581` 是第二条非 MTK 源码线：Airoha 的 PON 网关芯片，源码库 `JimLee1996/ponwrt` 的
+`selfbuild` 分支自带 WED / NPU 补丁与 `pon_drivers` / `pon_userspace` 两个闭源 feed，
+所以 `feeds.conf.default` 必须原样使用。它编两台设备：H3C HM2004-DU（带无线，同时产出
+`-recovery.itb` 恢复镜像）与 Nokia XG-040G-MD（UBI 布局，无无线）。同一份 DTS 派生的
+`nokia_xg-040g-md-ubi-usb-sfp` 变体没有声明——用户手上没有那台机器，多编一个只会让发布页
+出现分不清该刷哪个的文件。
 
 **新增一台设备只改 `devices.txt` 一行；新增一条源码线只加一个目录。两种情况都不用动 workflow。**
 
@@ -88,11 +96,16 @@ target 调用一次 `WRT-CORE`，后者内部只有一个 `core` job。串起来
 
 只缓存工具链，不缓存 `.ccache`，也不缓存 `target/` 与 `package/` 的产物。
 
-键是 `toolchain-<源码库>-<分支>-<指纹>`，指纹由 `.config` 里的 `ARCH` / `CPU_TYPE` /
+键是 `toolchain-<源码库>-<分支>-<主机>-<指纹>`，指纹由 `.config` 里的 `ARCH` / `CPU_TYPE` /
 `GCC_VERSION` / `BINUTILS_VERSION` / `LIBC`、上游的 `toolchain/build_version`、以及 `toolchain/`
 目录的内容哈希算出。所以 mt7981 与 mt7986 这类同源同架构的 target 天然共用一份，而上游换了
 gcc 补丁或 binutils 小版本时会自动分到新键，不会拿旧工具链去编新源码。`tools/` 不参与指纹：
 它变动频繁得多，哈希进去等于每次上游提交都让缓存失效。
+
+主机段取自构建机的 `/etc/os-release`（如 `ubuntu-24.04`）与 `RUNNER_ARCH`，因为缓存的是
+`staging_dir/host` 这类为构建主机编译的产物，跨发行版复用属于静默错配
+（[ADR-0009](docs/adr/0009-ubuntu-2404-and-host-in-cache-key.md)）。`WRT-CORE` 统一跑在
+`ubuntu-24.04` 上，`CWRT-ALL` 与 `Clean` 不编固件，保持 `ubuntu-latest`。
 
 缓存放在 `make defconfig` 之后恢复，因为指纹要读最终的 `.config`；而 `make clean` 只删
 `build_dir/target-*` 与 `staging_dir/target-*`，碰不到上面那四个目录，所以顺序是安全的。
@@ -180,7 +193,7 @@ bash lib/target.sh check   mt7981 symbols.txt # 再核对设备名是否存在�
 |---|---|
 | 术语的准确含义（target / 设备 / 源码库 / 平台 / 子平台） | [GLOSSARY.md](GLOSSARY.md) |
 | target 目录怎么组织、怎么加设备、怎么加 target、有哪些坑 | [targets/README.md](targets/README.md) |
-| 为什么是现在这个结构 | [docs/adr/](docs/adr/)（5 篇决策记录） |
+| 为什么是现在这个结构 | [docs/adr/](docs/adr/)（9 篇决策记录） |
 | 自动化协作约定 | [AGENTS.md](AGENTS.md)、[docs/agents/](docs/agents/) |
 
 ## U-BOOT

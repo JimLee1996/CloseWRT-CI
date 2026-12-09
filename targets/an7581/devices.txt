@@ -1,0 +1,11 @@
+# 设备清单：每行一个裸设备名，不带 airoha_an7581_DEVICE_ 前缀。
+# 空行和 # 注释会被忽略。
+
+# H3C HM2004-DU（AN7581，带 MT7915/7916 无线）
+# 产物：sysupgrade.itb + -recovery.itb（initramfs）
+h3c_hm2004-du
+
+# Nokia XG-040G-MD（AN7581，UBI 布局，无无线）
+# 同一份 DTS 还派生出一个 nokia_xg-040g-md-ubi-usb-sfp 变体，用户手上没有那台机器，
+# 不在这里声明——多编一个只会让发布页出现分不清该刷哪个的文件。
+nokia_xg-040g-md-ubi

@@ -281,9 +281,10 @@ diff targets/mt7981/scripts/post-config.sh  targets/mt7986/scripts/post-config.s
 两条都无输出即为同步。若将来某个 target 确实需要不同行为，那就让它不同，并在 ADR-0003 里记录偏离
 （哪个 target、为什么、偏离了什么）——差异是被允许的，忘记同步才是要防的。
 
-`targets/rtl9617c/` 就是第一个这样偏离的 target：它是非 MTK 源码线，脚本与配置都**不**逐字节相同。
-逐条理由记在 [ADR-0003](../docs/adr/0003-repeat-is-deliberate.md) 的"已记录的偏离"一节。上面那两条
-`diff` 只覆盖 mt7981 与 mt7986；再新增 target 时，把 `diff` 的两边换成"新目录 vs 它复制自的那个目录"，
+`targets/rtl9617c/` 与 `targets/an7581/` 就是这样偏离的 target：前者是非 MTK 源码线，后者是
+`airoha` 平台，脚本与配置都**不**逐字节相同。逐条理由记在
+[ADR-0003](../docs/adr/0003-repeat-is-deliberate.md) 的"已记录的偏离"一节。上面那两条 `diff`
+只覆盖 mt7981 与 mt7986；再新增 target 时，把 `diff` 的两边换成"新目录 vs 它复制自的那个目录"，
 每一处差异都应当能在 ADR-0003 里查到理由。
 
 ## 9. 怎么本地验证
