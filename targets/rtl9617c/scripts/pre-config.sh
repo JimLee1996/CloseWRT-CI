@@ -169,6 +169,18 @@ if ! UPDATE_PACKAGE "easytier" "EasyTier/luci-app-easytier" "main"; then
 	echo "::warning::UPDATE_PACKAGE easytier 执行失败，已跳过"
 fi
 
+#---------------- 上游 PE 固件体积修补 ----------------
+#rtl9617c-wfo 的 PE 固件把 mailbox 钉在 IMEM 偏移 0x2000（kmod 侧 PE_PROBE_MAILBOX 同值），
+#链接脚本因此要求代码段收在 0xbfc02000 之前：从 0xbfc00400 起算只有 7168 字节可用。
+#上游 firmware/Makefile 用 -O2，clang 19/22 下代码段约 7.3 KiB，链接期直接触发
+#「PE code overlaps mailbox」断言，整个 rtl9617c-wfo 包编译失败（2026-12-08 的 CWRT-ALL #175）。
+#-Os 在同样源码上约 5.8 KiB，留出约 1.3 KiB 余量，ISA 也不变（check_pe_isa.py 仍通过）。
+#改的是 feeds 里的构建期副本，不动上游仓库；上游若自行改用 -Os，本修补会退化为「无变化」告警。
+#锚点带上 -fomit-frame-pointer，避免误伤文件里其他 -O2（比如将来新增的 host 工具）。
+FIX "rtl9617c-wfo-firmware-size" "./feeds/rtl9617c/rtl9617c-wfo/firmware/Makefile" \
+	sed -i 's/-fomit-frame-pointer -O2 -DPE_UPLINK/-fomit-frame-pointer -Os -DPE_UPLINK/' \
+	./feeds/rtl9617c/rtl9617c-wfo/firmware/Makefile
+
 #---------------- 上游 LuCI 补丁 ----------------
 #rtl9617c feed 自带 apply-luci-patches.sh：给 feeds/luci 打补丁，让 LuCI 首页展示
 #SoC 温度与 TRNG 熵源（改 modules/luci-mod-status 下的 10_system.js 与 ACL 文件）。

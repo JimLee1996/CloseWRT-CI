@@ -115,6 +115,7 @@ target 的手里。
 | `scripts/post-config.sh` | `mtwifi-ssid` → `mac80211-ssid`，改在 `package/network/config/wifi-scripts/files/lib/wifi/mac80211.uc` | 新源码库没有 MTK 的 `mtwifi-cfg-ucode`，默认 SSID/加密由 wifi-scripts 生成。 |
 | `scripts/pre-config.sh` | 增加一次 `./feeds/rtl9617c/apply-luci-patches.sh` 调用（裸 `if ! … fi`，不包 `FIX`） | 该源码线的特色步骤：给 `feeds/luci` 打补丁，让 LuCI 首页展示 SoC 温度与 TRNG 熵源。不能包 `FIX`——它正常工作时必然改写守卫路径下的文件，会被判成"无变化"。 |
 | `scripts/pre-config.sh` | `UPDATE_PACKAGE "easytier"` 保留不动 | 与 MTK 两份相同：`luci-app-easytier` 不在任何 feed 里，靠这一步取源码。 |
+| `scripts/pre-config.sh` | 增加 `rtl9617c-wfo-firmware-size`：把 `feeds/rtl9617c/rtl9617c-wfo/firmware/Makefile` 里的 `-O2` 改成 `-Os` | 上游 PE 固件的 mailbox 钉在 IMEM 偏移 `0x2000`，代码窗口只有 7168 字节；`-O2` 在 clang 19/22 下约 7.3 KiB，链接期触发 `PE code overlaps mailbox`（CWRT-ALL #175 的失败原因）。`-Os` 约 5.8 KiB，ISA 不变。属构建期修补上游 feed，不改本仓库的构建契约。 |
 | `general.config` | 首行出处说明改写 | 原注释写"抄自 `Config/GENERAL.txt`（原文逐字保留，勿改）"，而 `Config/` 已在 `d0fab0a` 删除，该说明已成假话。改为指向 `targets/mt7981/general.config`。 |
 
 除上表那行出处说明外，`general.config` 还有两处内容偏离，原因都写在该文件内的注释里：
