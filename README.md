@@ -48,12 +48,12 @@ AGENTS.md         给自动化 agent 的仓库约定
 - **`.github/workflows/`** —— `CWRT-ALL.yml` 是入口（手动触发 + 动态矩阵），`WRT-CORE.yml`
   是可复用的编译核心，`Clean.yml` 清理缓存与固件发布（手动触发，以及编译后由 `CWRT-ALL` 调用）。
 - **`.github/scripts/`** —— 选择串解析、构建主机准备（复用 runner 的 Go / Rust 工具链）、
-  缓存清理（`prune-cache.sh`）与固件发布清理（`prune-release.sh`）。
+  工具链指纹（`toolchain-fingerprint.sh`）、缓存清理（`prune-cache.sh`）与固件发布清理（`prune-release.sh`）。
 
 ## 一次构建做了什么
 
 `CWRT-ALL` 自己有四个 job（`clean-workflows` / `prepare` / `config` / `clean`），`config` 按矩阵为每个
-target 调用一次 `WRT-CORE`，后者内部再有两个 job（`core` / `cache-rollover`）。串起来看：
+target 调用一次 `WRT-CORE`，后者内部只有一个 `core` job。串起来看：
 
 1. **`clean-workflows`** —— 删掉旧的 workflow 运行记录（保留最近 3 天）。发布的保留归 `Clean`，
    这里不再碰 Release 与 tag。
@@ -61,8 +61,7 @@ target 调用一次 `WRT-CORE`，后者内部再有两个 job（`core` / `cache-
    名单来自 `lib/target.sh list`，即 `targets/` 下的目录本身，**不写死**。
 3. **`config`** —— 按矩阵每个 target 调一次 `WRT-CORE.yml`（`fail-fast: false`，一个失败不影响其他）。
 4. **`core`** —— 真正编译的那个 job，每个 target 一个，见下表。
-5. **`cache-rollover`** —— 编译成功后轮转构建缓存，只保留当前这一代。
-6. **`clean`** —— 全部 target 编译成功后调用 `Clean.yml`，把每个 target 的固件发布裁到最近 3 条。
+5. **`clean`** —— 全部 target 编译成功后调用 `Clean.yml`，把每个 target 的固件发布裁到最近 3 条。
    编译失败时它不跑（没产出新固件就不该裁旧的），清理失败则把整个 run 标红。
 
 `WRT-CORE` 内部按顺序做这些事，每一步的输入都能在 target 目录里找到对应文件：
@@ -75,13 +74,37 @@ target 调用一次 `WRT-CORE`，后者内部再有两个 job（`core` / `cache-
 | 配置前 | 跑 `targets/<name>/scripts/pre-config.sh`（可缺失）：改 feeds、换包源码 |
 | 渲染配置 | `lib/target.sh render` 拼出 `.config`：设备行 → `chip.config` → `packages.config` → `general.config` |
 | 配置后 | 跑 `targets/<name>/scripts/post-config.sh`（可缺失）：改写源码默认值（IP、主机名、SSID）、打补丁 |
-| 准备主机 | `prepare-build-host.sh` 复用 runner 的 Go；`make defconfig`；`prepare-rust.sh` 复用 runner 的 Rust |
-| 编译 | `make download` 后 `make -j`（失败回落 `make -j1 V=s`） |
+| 准备主机 | `prepare-build-host.sh` 复用 runner 的 Go；`make defconfig`；`make clean` |
+| 工具链缓存 | `toolchain-fingerprint.sh` 按最终 `.config` 算指纹；命中就恢复 `staging_dir/host`、`staging_dir/toolchain-*`、`build_dir/host`、`build_dir/toolchain-*` 并修正时间戳 |
+| 准备 Rust | `prepare-rust.sh` 复用 runner 的 Rust |
+| 编译 | `make download` 后 `make -j`（失败回落 `make -j1 V=s`）；成功后按同一指纹存工具链缓存 |
 | 发布 | 上传产物、发 Release（含源码、分支、提交、配置、平台、登录地址、内核版本、插件列表） |
 
-勾上 **`TEST`** 时跳过缓存、Rust 工具链、下载与编译，只跑「读声明 → 克隆 → feeds → 配置前 →
+勾上 **`TEST`** 时跳过工具链缓存、Rust 工具链、下载与编译，只跑「读声明 → 克隆 → feeds → 配置前 →
 渲染 → 配置后 → defconfig」这一段，然后照样把 `.config` 作为 `Config-*.txt` 发出去。它验的正是
 `render` 拼出来的那份配置能不能被真实构建流程接受。
+
+### 工具链缓存
+
+只缓存工具链，不缓存 `.ccache`，也不缓存 `target/` 与 `package/` 的产物。
+
+键是 `toolchain-<源码库>-<分支>-<指纹>`，指纹由 `.config` 里的 `ARCH` / `CPU_TYPE` /
+`GCC_VERSION` / `BINUTILS_VERSION` / `LIBC`、上游的 `toolchain/build_version`、以及 `toolchain/`
+目录的内容哈希算出。所以 mt7981 与 mt7986 这类同源同架构的 target 天然共用一份，而上游换了
+gcc 补丁或 binutils 小版本时会自动分到新键，不会拿旧工具链去编新源码。`tools/` 不参与指纹：
+它变动频繁得多，哈希进去等于每次上游提交都让缓存失效。
+
+缓存放在 `make defconfig` 之后恢复，因为指纹要读最终的 `.config`；而 `make clean` 只删
+`build_dir/target-*` 与 `staging_dir/target-*`，碰不到上面那四个目录，所以顺序是安全的。
+
+两条运维须知：
+
+- **7 天不用就过期。** GitHub 的缓存会驱逐 7 天内没被访问过的条目，仓库总量上限 10 GB（LRU）。
+  所以隔久不编，第一次必然未命中，那是过期不是坏了。
+- **时间戳要往前推，不能停在"现在"。** 缓存恢复出来的 mtime 是打包那一刻的，早于刚克隆的源码，
+  直接编会判定"源码更新了"而整段重编。修正步骤把普通文件 touch 到现在、把戳记推到 `now + 6 小时`
+  （实测最长构建 3h12m 的一倍余量），且所有戳记用同一个绝对时间——分多次 `touch -d now+X` 会差出
+  微秒，而 `timestamp.pl` 是严格比较，微秒级的落后同样会触发重编。
 
 > 目前 `CWRT-ALL` 只保留手动触发。定时触发（每周一）在 workflow 里被注释掉了，需要恢复时取消
 > `on.schedule` 的注释即可。

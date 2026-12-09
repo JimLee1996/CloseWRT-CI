@@ -70,9 +70,6 @@ jobs:
   core:
     name: ${{inputs.WRT_SOURCE || inputs.WRT_TARGET}}
     runs-on: ubuntu-22.04
-    outputs:
-      cache_prefix: ${{steps.initialize-values.outputs.cache_prefix}}
-      cache_key: ${{steps.clone-code.outputs.cache_key}}
     steps:
       - name: Checkout Projects
         uses: actions/checkout@main
@@ -163,11 +160,12 @@ jobs:
             echo "::warning::WRT_BRANCH=$WRT_BRANCH_INPUT 与 targets/$WRT_TARGET/target.conf 的 TARGET_BRANCH=$TARGET_BRANCH 不一致（仍按 WRT_BRANCH 克隆）"
           fi
 
+          # 缓存键的前半段：源码库 + 分支。同一份源码编出的工具链在多个 target 之间是同一个，
+          # 所以这一段不含 target 名——mt7981 与 mt7986 会共用同一份，这正是要的。
+          # 用短标识（owner-repo-branch）而不是完整路径，键才读得懂。
           WRT_CACHE_SOURCE=${WRT_SOURCE//\//-}
           WRT_CACHE_BRANCH=${WRT_BRANCH//\//-}
-          WRT_CACHE_TARGET="$WRT_PLATFORM-$WRT_SUBTARGET"
-          #同一源码分支会跑多个 target(mt7981/mt7986)，平台相同；必须带上 target 名，否则两行共用一份缓存并互相删除
-          WRT_CACHE_PREFIX="wrt-$WRT_CACHE_SOURCE-$WRT_CACHE_BRANCH-$WRT_TARGET-$WRT_CACHE_TARGET"
+          WRT_TOOLCHAIN_PREFIX="toolchain-$WRT_CACHE_SOURCE-$WRT_CACHE_BRANCH"
 
           {
             echo "WRT_DATE=$(TZ=UTC-8 date +"%y.%m.%d-%H.%M.%S")"
@@ -186,8 +184,7 @@ jobs:
             # 只用于上面的漂移告警。WRT_SOURCE 已由 WRT_REPO 归一化得出（没传参时
             # WRT_REPO 就来自声明），所以"跟随实际克隆来源"这条语义在任何传参组合下都成立。
             echo "WRT_INFO=${WRT_SOURCE%%/*}"
-            echo "WRT_CACHE_PREFIX=$WRT_CACHE_PREFIX"
-            echo "WRT_CACHE_TARGET=$WRT_CACHE_TARGET"
+            echo "WRT_TOOLCHAIN_PREFIX=$WRT_TOOLCHAIN_PREFIX"
             echo "WRT_TARGET=$WRT_TARGET"
             echo "WRT_PLATFORM=$WRT_PLATFORM"
             echo "WRT_SUBTARGET=$WRT_SUBTARGET"
@@ -195,7 +192,6 @@ jobs:
             echo "WRT_KVER=none"
             echo "WRT_LIST=none"
           } >> $GITHUB_ENV
-          echo "cache_prefix=$WRT_CACHE_PREFIX" >> "$GITHUB_OUTPUT"
 
       - name: Clone Code
         id: clone-code
@@ -205,8 +201,6 @@ jobs:
           cd ./wrt/
           WRT_HASH=$(git rev-parse HEAD)
           echo "WRT_HASH=$WRT_HASH" >> $GITHUB_ENV
-          echo "WRT_CACHE_KEY=$WRT_CACHE_PREFIX-$WRT_HASH" >> $GITHUB_ENV
-          echo "cache_key=$WRT_CACHE_PREFIX-$WRT_HASH" >> "$GITHUB_OUTPUT"
 
           # GitHub Action 移除国内下载源
           PROJECT_MIRRORS_FILE="./scripts/projectsmirrors.json"
@@ -217,32 +211,6 @@ jobs:
       - name: Check Scripts
         run: |
           find ./ -maxdepth 3 -type f -iregex ".*\(txt\|sh\)$" -exec dos2unix {} \; -exec chmod +x {} \;
-
-      - name: Restore Build Cache
-        id: cache-restore
-        if: ${{ !inputs.WRT_TEST }}
-        uses: actions/cache/restore@main
-        with:
-          key: ${{env.WRT_CACHE_KEY}}
-          restore-keys: ${{env.WRT_CACHE_PREFIX}}-
-          path: |
-            ./wrt/.ccache
-            ./wrt/staging_dir/host*
-            ./wrt/staging_dir/tool*
-
-      - name: Prepare Restored Build Cache
-        if: ${{ !inputs.WRT_TEST && steps.cache-restore.outputs.cache-matched-key != '' }}
-        run: |
-          #缓存里可能只有 .ccache 而没有 staging_dir，缺少目录时跳过 touch
-          if [ -d "./wrt/staging_dir" ]; then
-            find "./wrt/staging_dir" -type d -name "stamp" -not -path "*target*" | while read -r DIR; do
-              find "$DIR" -type f -exec touch {} +
-            done
-          fi
-
-          mkdir -p ./wrt/tmp && echo "1" > ./wrt/tmp/.build
-
-          echo "restored build cache: ${{steps.cache-restore.outputs.cache-matched-key}}"
 
       - name: Update Feeds
         run: |
@@ -292,6 +260,75 @@ jobs:
 
           make defconfig -j$(nproc) && make clean -j$(nproc)
 
+      #缓存放在 defconfig 之后：指纹读的是最终的 .config，早于它就等于按未定型的配置算键。
+      #make clean 只删 build_dir/target-* 与 staging_dir/target-*（见 OpenWrt 顶层 Makefile 的 _clean），
+      #  碰不到 staging_dir/host*、staging_dir/toolchain-*、build_dir/host、build_dir/toolchain-*，
+      #  所以这个顺序不会把要恢复的东西删掉。
+      - name: Compute Toolchain Fingerprint
+        id: fingerprint
+        if: ${{ !inputs.WRT_TEST }}
+        run: |
+          $GITHUB_WORKSPACE/.github/scripts/toolchain-fingerprint.sh ./wrt/
+
+      - name: Restore Toolchain Cache
+        id: cache-restore
+        if: ${{ !inputs.WRT_TEST }}
+        uses: actions/cache/restore@v5
+        with:
+          key: ${{env.WRT_TOOLCHAIN_PREFIX}}-${{steps.fingerprint.outputs.fingerprint}}
+          #刻意不给 restore-keys：只认整条指纹的精确命中。
+          #  写成前缀（toolchain-<源码库>-<分支>-）会匹配到任意一代，
+          #  而上游只改了一个 musl 补丁时，目录名（ARCH/GCCV/LIBC）根本不变，
+          #  于是旧工具链会被悄悄装回来——编得过，产物却和配置说的不是一回事。
+          #  未命中就是一次冷编，代价明确、看得见，比这好。
+          path: |
+            ./wrt/staging_dir/host
+            ./wrt/staging_dir/toolchain-*
+            ./wrt/build_dir/host
+            ./wrt/build_dir/toolchain-*
+
+      - name: Fix Restored Timestamps
+        if: ${{ !inputs.WRT_TEST && steps.cache-restore.outputs.cache-matched-key != '' }}
+        run: |
+          cd ./wrt/
+
+          #缓存恢复出来的 mtime 是打包那一刻的，全部早于刚克隆的源码，
+          #  于是 timestamp.pl 判定"源码更新了"，tools 与 toolchain 会整段重编。
+          #  分两批 touch：
+          #  1) 普通文件 → 现在。它们是产物，比源码新才是对的。
+          #  2) 戳记 → now + 6 小时。戳记要一直压过源码，而编译过程本身也会写新源码文件；
+          #     6 小时取自实测最长构建 3h12m，留一倍余量。
+          #  所有戳记必须用同一个绝对时间：分多次 touch -d now+X 会差出微秒，
+          #  而 timestamp.pl 是严格比较，微秒级的落后同样会触发重编。
+          FUT=$(date -d 'now + 6 hours' '+%Y-%m-%d %H:%M:%S')
+
+          for DIR in staging_dir/host staging_dir/toolchain-* build_dir/host build_dir/toolchain-*; do
+            [ -d "$DIR" ] || continue
+            find "$DIR" -type f \
+              ! -path '*/stamp/*' ! -name '.built*' ! -name '.configured*' \
+              ! -name '.prepared*' ! -name '.installed*' \
+              -exec touch -h {} +
+            find "$DIR" -type f \
+              \( -path '*/stamp/*' -o -name '.built*' -o -name '.configured*' \
+                 -o -name '.prepared*' -o -name '.installed*' \) \
+              -exec touch -h -d "$FUT" {} +
+          done
+
+          #tools 阶段的入口戳记在 staging_dir 根下，不在上面任何目录里。
+          #  缺了它 tools/compile 会重跑一遍（约 10 分钟），所以单独补。
+          for STAMP in staging_dir/.prepared staging_dir/host/.prepared; do
+            if [ -e "$STAMP" ]; then
+              touch -h -d "$FUT" "$STAMP"
+            else
+              echo "::warning::$STAMP 不存在（tools 大概没编完过，tools 阶段会重跑）"
+            fi
+          done
+
+          #prepare-tmpinfo 的产物不在缓存里，缺了它 make 会先重跑一遍 tmpinfo。
+          mkdir -p tmp && echo "1" > tmp/.build
+
+          echo "restored toolchain cache: ${{steps.cache-restore.outputs.cache-matched-key}}"
+
       - name: Prepare Rust Toolchain
         if: ${{ !inputs.WRT_TEST }}
         run: |
@@ -313,15 +350,36 @@ jobs:
 
           make -j$(nproc) || make -j1 V=s
 
-      - name: Save Build Cache
+      - name: Measure Toolchain Cache
+        id: cache-size
         if: ${{ !inputs.WRT_TEST && success() && steps.cache-restore.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@main
+        run: |
+          #先量体积再存：缓存没编出东西时存进去的是一份空壳，
+          #  之后每次命中都用这份空壳，症状是"命中了却照样重编"，极难查。
+          #  200 MB 是保守下限——真实的 host + toolchain 产物在 GB 级。
+          SIZE=$(du -sm ./wrt/staging_dir/host ./wrt/staging_dir/toolchain-* \
+            ./wrt/build_dir/host ./wrt/build_dir/toolchain-* 2>/dev/null | awk '{s+=$1} END {print s+0}')
+          echo "工具链产物：${SIZE} MB"
+          if [ "$SIZE" -lt 200 ]; then
+            echo "::warning::工具链产物只有 ${SIZE} MB，疑似没编完，跳过缓存保存"
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save Toolchain Cache
+        #continue-on-error：mt7981 与 mt7986 用同一份源码，指纹相同、键也相同，
+        #  两个 matrix job 会同时抢着存。后到的那个报"键已存在"是正常竞争，不该把编译判红。
+        continue-on-error: true
+        if: ${{ !inputs.WRT_TEST && success() && steps.cache-restore.outputs.cache-hit != 'true' && steps.cache-size.outputs.skip != '1' }}
+        uses: actions/cache/save@v5
         with:
-          key: ${{env.WRT_CACHE_KEY}}
+          key: ${{env.WRT_TOOLCHAIN_PREFIX}}-${{steps.fingerprint.outputs.fingerprint}}
           path: |
-            ./wrt/.ccache
-            ./wrt/staging_dir/host*
-            ./wrt/staging_dir/tool*
+            ./wrt/staging_dir/host
+            ./wrt/staging_dir/toolchain-*
+            ./wrt/build_dir/host
+            ./wrt/build_dir/toolchain-*
 
       - name: Machine Information
         run: |
@@ -388,23 +446,3 @@ jobs:
             内核版本：${{env.WRT_KVER}}
             插件列表：${{env.WRT_LIST}}
 
-  cache-rollover:
-    name: Roll cache generations
-    needs: core
-    if: ${{ !inputs.WRT_TEST && needs.core.result == 'success' }}
-    runs-on: ubuntu-22.04
-    concurrency:
-      group: wrt-cache-rollover-${{github.ref}}-${{needs.core.outputs.cache_prefix}}
-      cancel-in-progress: false
-    env:
-      GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
-      GH_REPO: ${{github.repository}}
-      WRT_CACHE_PREFIX: ${{needs.core.outputs.cache_prefix}}
-      WRT_CACHE_KEY: ${{needs.core.outputs.cache_key}}
-    steps:
-      - name: Checkout Projects
-        uses: actions/checkout@main
-
-      - name: Roll Build Cache
-        run: |
-          $GITHUB_WORKSPACE/.github/scripts/prune-cache.sh "$WRT_CACHE_PREFIX" --keep "$WRT_CACHE_KEY" --ref "$GITHUB_REF"

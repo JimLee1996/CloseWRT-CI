@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 VIKINGYFY
 
-#缓存清理统一入口：Clean 手动清理与 cache-rollover 代际轮转共用
+#缓存清理统一入口：手动清理与编译后清理共用
 #  prune-cache.sh                         清空全部缓存
 #  prune-cache.sh <PREFIX>                只清 <PREFIX>- 前缀的缓存
 #  prune-cache.sh <PREFIX> --keep <KEY>   只清该前缀，保留 <KEY> 这一代

@@ -114,8 +114,8 @@ jobs:
 
   #编译后裁剪发布：保留数按 target 分组，由 Clean.yml 的 workflow_call 默认值给出，
   #  这里不重复写一遍。编译失败时 needs 天然让它不跑——没产出新固件就不该裁旧的。
-  #缓存不在这条路径上：WRT-CORE 的 cache-rollover 每次编译后已按代轮转过，
-  #  再清一次只会换来一次小时级的冷编译。
+  #缓存不在这条路径上：工具链缓存按指纹分键，新旧代不会互相顶替，不需要每次编译后轮转。
+  #  跨分支积累的旧工具链交给 Clean.yml 的手动清理，那是唯一能覆盖全部分支的入口。
   clean:
     needs: config
     uses: ./.github/workflows/Clean.yml

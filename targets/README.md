@@ -64,7 +64,7 @@ TARGET_SUBTARGET="filogic"                             # 平台的子平台
 
 **`packages.config`** —— 包选择（原 `Config/*.txt` 的 PACKAGES 区域）。改包时只碰这个文件，不碰 `chip.config`。
 
-**`general.config`** —— 全局偏好（`CONFIG_CCACHE`、`CONFIG_TARGET_ROOTFS_INITRAMFS`、默认 IP 之类的通用项）。
+**`general.config`** —— 全局偏好（`CONFIG_TARGET_ROOTFS_INITRAMFS`、默认 IP 之类的通用项）。
 每个 target 各存一份、彼此独立，不共享。理由见第 8 节。
 
 **`scripts/pre-config.sh`** —— 配置前调用点。cwd 是克隆下来的源码库根（`./wrt/`）。用途是改 feeds、
