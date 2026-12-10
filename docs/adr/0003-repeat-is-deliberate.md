@@ -143,11 +143,11 @@ target 的手里。
 | `scripts/post-config.sh` | 新增 `config-generate-timezone` / `config-generate-zonename` | ponwrt 默认 `GMT0` / `UTC`，本仓库统一为 `CST-8` / `Asia/Shanghai`；两条一起改，避免 LuCI 显示不一致的值。 |
 | `scripts/post-config.sh` | 不带上游的 WED / NPU 兼容补丁 | `selfbuild` 自带这些补丁（`target/linux/airoha/patches-*` 与 994/995 系列），本仓库再打一遍会与上游冲突，也让这条源码线的行为散落在两个仓库里。 |
 | `general.config` | 显式写 `luci` 与 `LUCI_LANG_zh_Hans`，并开 `CONFIG_TARGET_ROOTFS_INITRAMFS=y` | ponwrt 把 `DEFAULT_PACKAGES.tweak` 注释掉了，LuCI 没有隐式来源；`default-settings-chn` 依赖 `@LUCI_LANG_zh_Hans`。`INITRAMFS=y` 是因为 `image.mk` 用 `-recovery.itb` 作 initramfs 后缀，不打开就没有恢复镜像。 |
-| `general.config` | 四个 `CONFIG_SIGN_*` 全关，保留 `CONFIG_USE_APK=y` | 理由见 [ADR-0008](0008-disable-image-signing.md)。 |
+| `general.config` | 包索引签名开，每包签名与固件签名关，保留 `CONFIG_USE_APK=y` | 理由见 [ADR-0008](0008-disable-image-signing.md)。 |
 
 ## 相关
 
 - [ADR-0001](0001-target-as-build-unit.md)：target 是构建单位。
 - [ADR-0002](0002-one-target-per-chip.md)：一款芯片一个 target。
-- [ADR-0008](0008-disable-image-signing.md)：an7581 关闭签名的理由。
+- [ADR-0008](0008-disable-image-signing.md)：an7581 的签名取舍。
 - [ADR-0009](0009-ubuntu-2404-and-host-in-cache-key.md)：构建主机与缓存键的调整。
