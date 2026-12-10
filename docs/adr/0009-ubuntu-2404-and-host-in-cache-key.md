@@ -83,4 +83,4 @@ toolchain-<源码库>-<分支>-<主机>-<指纹>
 ## 相关
 
 - [ADR-0007](0007-toolchain-cache-is-fingerprint-keyed.md)：缓存策略本体；本 ADR 只改键的主机段。
-- [ADR-0008](0008-disable-image-signing.md)：同一次接入 `an7581` 时做的另一项"看起来像退化"的决定。
+- [ADR-0008](0008-disable-image-signing.md)：同一次接入 `an7581` 时做的签名取舍。
