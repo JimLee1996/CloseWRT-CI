@@ -79,6 +79,16 @@ CONFIG_USE_APK=y
   `--sign`，密钥本身还在。本 ADR 不改这一点：去掉它需要动 `USE_APK` 路径，风险大于收益。
 - **产物里本来就没有 `.sig` / `.ucert`**（`key-build` 在 APK 路径下不存在），关掉
   `SIGN_FIRMWARE` 只是让配置与实际一致，不改变产物文件集合。
+- **关掉 `SIGNED_PACKAGES` 会让 per-device rootfs 装不上 `=m` 包，必须同时补
+  `--allow-untrusted`。** `merge-index` 产出的是未签名的 `packages.adb`；apk 3.x 读到
+  未签名索引时只打印 `WARNING: ... UNTRUSTED signature`，随后把整个仓库判为不可用，
+  索引里的包全部报 `no such package`。`package/Makefile` 的 `apk_install_rootfs` 已经按
+  `CONFIG_SIGNED_PACKAGES` 补了这个开关，但 `include/image.mk` 的 `apk_target`
+  （`target-dir-%` 用它给每台设备增删 `DEVICE_PACKAGES`）漏了同一个开关：
+  rootfs 缓存里已有的 `=y` 包不受影响，只有必须从索引安装的 `=m` 包
+  （kmod、wpad、fitblk 等）会失败。`targets/an7581/scripts/post-config.sh` 用一条
+  `apk-target-allow-untrusted` FIX 补上，写法与 `package/Makefile` 一致，重新打开签名时
+  该参数自动消失。这是“关签名”这个决定的直接后果，不是独立的上游缺陷。
 - **`REQUIRE_IMAGE_METADATA=1` 仍然生效。** 设备匹配、镜像元数据校验不受影响；
   本 ADR 只去掉不可验证的签名，不碰元数据校验。
 - **换回签名需要同时补三样东西**：生成并保管一把长期密钥、让 `key-build` 在 APK 路径下也有来源、

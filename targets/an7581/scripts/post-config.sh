@@ -113,6 +113,21 @@ FIX "config-generate-timezone" "$CFG_FILE" \
 FIX "config-generate-zonename" "$CFG_FILE" \
 	sed -i "s/zonename='.*'/zonename='Asia\/Shanghai'/g" "$CFG_FILE"
 
+#让 per-device rootfs 接受未签名的包索引
+#本 target 按 ADR-0008 关掉了 CONFIG_SIGNED_PACKAGES，merge-index 因此产出一份没有
+#签名的 packages.adb。apk 3.x 读到未签名索引时只打印 WARNING: ... UNTRUSTED signature，
+#随后把整个仓库当作不可用——索引里的包全部报 "no such package"。
+#package/Makefile 的 apk_install_rootfs 已经按 CONFIG_SIGNED_PACKAGES 补了
+#--allow-untrusted，但 include/image.mk 的 apk_target（target-dir-% 用它给每台设备
+#增删 DEVICE_PACKAGES）漏了同一个开关：rootfs 缓存里已有的 =y 包不受影响，
+#只有必须从索引安装的 =m 包（kmod、wpad、fitblk 等）会失败。
+#这里只补 apk_target 的那一行，不碰其他 apk 调用；写法与 package/Makefile 保持一致，
+#上游把 SIGNED_PACKAGES 打开时该参数会自动消失。
+FIX "apk-target-allow-untrusted" "./include/image.mk" \
+	sed -i '/^[[:space:]]*--repositories-file \/dev\/null --repository file:\/\/\$(PACKAGE_DIR_ALL)\/packages\.adb[[:space:]]*$/{
+		/--allow-untrusted/! s|[[:space:]]*$| $(if $(CONFIG_SIGNED_PACKAGES),,--allow-untrusted)|
+	}' ./include/image.mk
+
 #---------------- 修补内容（原 Scripts/Handles.sh:66-110） ----------------
 #守卫路径逐个照搬：仍是每个修补原本瞄准的那个文件或目录。
 
