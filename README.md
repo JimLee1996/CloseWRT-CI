@@ -12,14 +12,23 @@
 |---|---|---|---|---|
 | [`mt7981`](targets/mt7981/target.conf) | `chasey-dev/immortalwrt-mt798x-rebase` | `25.12` | `mediatek` / `filogic` | `zhao_7981r128-mtkuboot` |
 | [`mt7986`](targets/mt7986/target.conf) | 同上 | `25.12` | `mediatek` / `filogic` | `netcore_n60-pro-mtkuboot`、`netcore_n60-pro` |
-| [`rtl9617c`](targets/rtl9617c/target.conf) | `crysister/rtl9617c-immortalwrt` | `master` | `rtl9617c` / `generic` | `tianyi_tyfza1_2p5g`、`tianyi_tyfza1_4ge`、`tianyi_tyfza1_2p5g_asic`、`tianyi_tyfza1_4ge_asic` |
+| [`rtl9617c`](targets/rtl9617c/target.conf) | `crysister/rtl9617c-immortalwrt` | `master` | `rtl9617c` / `generic` | `tianyi_tyfza1_2p5g`、`tianyi_tyfza1_4ge`、`tianyi_tyfza1_2p5g_asic`、`tianyi_tyfza1_4ge_asic`、`tianyi_tyfca1_2p5g` |
 | [`an7581`](targets/an7581/target.conf) | `JimLee1996/ponwrt` | `selfbuild` | `airoha` / `an7581` | `h3c_hm2004-du`、`nokia_xg-040g-md-ubi` |
 
-一款芯片一个 target，即使两者落在同一个子平台：`CONFIG_MTK_FIRST_IF_MT7981` 与
-`CONFIG_MTK_FIRST_IF_MT7986` 在源码库的同一个 `choice` 里互斥，一份配置只能服务一款芯片
-（[ADR-0002](docs/adr/0002-one-target-per-chip.md)）。`rtl9617c` 是 Realtek 的 PON 网关芯片，
-源码线独立、配置无从共用，同样自成一个 target——它也是仓库第一条 aarch64 / 非 MTK 源码线，
-前面两个都是 MTK 的 `mediatek` / `filogic`，所以 ADR-0002 在非 MTK 语境下的第一个例子就是它。
+拆 target 的判据是**配置互斥**，不是芯片型号是否相同：`CONFIG_MTK_FIRST_IF_MT7981` 与
+`CONFIG_MTK_FIRST_IF_MT7986` 在源码库的同一个 `choice` 里互斥，一份配置只能服务一款芯片，
+所以 MT7981 与 MT7986 各自成 target（[ADR-0002](docs/adr/0002-one-target-per-chip.md)）。
+`rtl9617c` 是 Realtek 的 PON 网关芯片，源码线独立、配置无从共用，同样自成一个 target——它也是
+仓库第一条 aarch64 / 非 MTK 源码线，前面两个都是 MTK 的 `mediatek` / `filogic`，所以 ADR-0002
+在非 MTK 语境下的第一个例子就是它。同一 target 内可以有多颗芯片：只要源码库里没有让它们互斥的
+`choice`，一份 `.config` 就能同时编出它们的固件。
+
+`rtl9617c` 目前就同时覆盖两颗芯片：TYFZA1 是 RTL9617C，TYFCA1 是 RTL9607DM。两者的差异只在
+各自的 DTS（CPU OPP 表不同）和源码库 `image/Makefile` 的 `DEVICE_PACKAGES`，没有互斥的配置项，
+所以留在同一个 target。TYFCA1 是 1G PON 机型，1×2.5G + 1×1G LAN，无 FXS / FTTR / USB。
+**首次启动必须进 LuCI 把线路协议从默认的 10G EPON（`epon-d10g`）改成 `gpon` 或 `epon`**——
+TYFCA1 的光口不支持 10G EPON，不改则 SerDes 锁不住局端信号，光纤上行无法注册（LAN 正常，可进 LuCI）。
+TYFCA1 不支持 ASIC / 非 ASIC 变体，`devices.txt` 里只有一行。
 
 一个机型因硬件差异分出的可独立刷入的版本（如 TYFZA1 的 ASIC / 非 ASIC）是**变体**，
 每个变体在 `devices.txt` 里各占一行，见 [GLOSSARY.md](GLOSSARY.md)。

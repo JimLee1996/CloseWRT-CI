@@ -8,3 +8,16 @@ tianyi_tyfza1_2p5g
 tianyi_tyfza1_4ge
 tianyi_tyfza1_2p5g_asic
 tianyi_tyfza1_4ge_asic
+
+# 天翼 TYFCA1（RTL9607DM，1G PON；注意不是 RTL9617C）
+# 与上面四台 TYFZA1 不是同一颗芯片，但共用这条源码线与同一份配置：源码库里没有
+# 9617C/9607DM 二选一的 Kconfig choice，芯片差异只落在各自的 DTS（TYFCA1 删掉
+# 1100/1150/1200 MHz OPP、补 625/900 MHz），包依赖也全是 @TARGET_rtl9617c。
+# 因此它留在本 target，不要因为芯片不同就单开目录（见 ADR-0002 的边界说明）。
+# 硬件：1×2.5G + 1×1G LAN，双频 WiFi（RTL8852CE + RTL8192XBE，WFO）；
+# 没有 FXS、没有 FTTR 光口、没有 USB。这些差异由源码库 image/Makefile 的
+# DEVICE_PACKAGES 按设备处理，本仓库的 packages.config 不需要为此增删。
+# 刷机注意：feed 的 /etc/config/pon 默认 mode='epon-d10g'，这是 10G 非对称 EPON，
+# TYFCA1 的光口不支持。首次启动后必须进 LuCI 把线路协议改成 gpon 或 epon，
+# 否则 SerDes 锁不住局端信号、光纤上行不注册（LAN 仍可用，能进 LuCI 改）。
+tianyi_tyfca1_2p5g
