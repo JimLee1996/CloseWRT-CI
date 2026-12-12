@@ -7,12 +7,7 @@ name: WRT-CORE
 on:
   workflow_call:
     inputs:
-      # 构建目标名，对应 targets/<name>/ 目录（mt7981 / mt7986）。
-      # 平台(mediatek)、子平台(filogic)、源码库由该目录下的 target.conf 声明，不从这里传。
       WRT_TARGET:
-        required: true
-        type: string
-      WRT_THEME:
         required: true
         type: string
       WRT_NAME:
@@ -27,22 +22,6 @@ on:
       WRT_IP:
         required: true
         type: string
-      WRT_PW:
-        required: true
-        type: string
-      # 源码库/分支/来源三个参数是可选的：不传就按 targets/<target>/target.conf 的声明走。
-      # target.conf 是"这份固件从哪来"的唯一权威，传参只是对它的显式覆盖（换源、试分支）。
-      # 必填会让"按声明构建"这个默认路径变成调用方每次都要抄一遍声明的负担，
-      # 而抄写正是声明会悄悄落后的原因。
-      WRT_REPO:
-        required: false
-        type: string
-      WRT_BRANCH:
-        required: false
-        type: string
-      WRT_SOURCE:
-        required: false
-        type: string
       WRT_PACKAGE:
         required: false
         type: string
@@ -54,21 +33,16 @@ on:
 env:
   GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
   WRT_TARGET: ${{inputs.WRT_TARGET}}
-  WRT_THEME: ${{inputs.WRT_THEME}}
   WRT_NAME: ${{inputs.WRT_NAME}}
   WRT_SSID: ${{inputs.WRT_SSID}}
   WRT_WORD: ${{inputs.WRT_WORD}}
   WRT_IP: ${{inputs.WRT_IP}}
-  WRT_PW: ${{inputs.WRT_PW}}
-  WRT_REPO: ${{inputs.WRT_REPO}}
-  WRT_BRANCH: ${{inputs.WRT_BRANCH}}
-  WRT_SOURCE: ${{inputs.WRT_SOURCE}}
   WRT_PACKAGE: ${{inputs.WRT_PACKAGE}}
   WRT_TEST: ${{inputs.WRT_TEST}}
 
 jobs:
   core:
-    name: ${{inputs.WRT_SOURCE || inputs.WRT_TARGET}}
+    name: ${{inputs.WRT_TARGET}}
     # 全仓库统一 24.04：ImmortalWrt 的初始化脚本按发行版给不同的 host 工具
     # （24.04 上是更新的 GCC / LLVM），四条源码线共用一套主机，不按 target 覆盖。
     runs-on: ubuntu-24.04
@@ -98,9 +72,6 @@ jobs:
       - name: Initialization Values
         id: initialize-values
         run: |
-          # 平台/子平台/源码库由 targets/<target>/target.conf 声明，不在这里从配置文件里 grep。
-          # 读不出来就是前置条件不成立：目标目录不存在、target.conf 缺键、配置文件缺失。
-          # 这类情况下产物确定不可信，必须阻塞，不能带着半份环境继续跑完整编译。
           if ! TARGET_DECL=$(bash "$GITHUB_WORKSPACE/lib/target.sh" load "$WRT_TARGET"); then
             echo "::error::无法读取 target 声明：targets/$WRT_TARGET（构建目标 $WRT_TARGET 不可用）"
             exit 1
@@ -110,88 +81,23 @@ jobs:
           WRT_PLATFORM="$TARGET_PLATFORM"
           WRT_SUBTARGET="$TARGET_SUBTARGET"
 
-          # WRT_REPO（克隆地址）与 WRT_SOURCE（产物名里的 owner/repo）是同一件事的两种写法。
-          # 克隆地址是权威——git 真的只用它——所以 WRT_SOURCE 一律由 WRT_REPO 推出，
-          # 而不是让两者各自独立取值。否则会出现"从 A 克隆、产物却按 B 命名"：
-          # 固件被标成另一个来源，而编译是绿的，错误只在发布页上看得见。
-          # WRT_SOURCE 只在没给克隆地址时才用来拼出地址。
-          WRT_REPO_INPUT=${WRT_REPO:-}
-          WRT_SOURCE_INPUT=${WRT_SOURCE:-}
-          WRT_BRANCH_INPUT=${WRT_BRANCH:-}
+          WRT_CLONE_URL="https://github.com/$TARGET_SOURCE.git"
+          WRT_CLONE_BRANCH="$TARGET_BRANCH"
+          WRT_CLONE_SLUG="$TARGET_SOURCE"
 
-          WRT_BRANCH=${WRT_BRANCH_INPUT:-$TARGET_BRANCH}
-          WRT_REPO="$WRT_REPO_INPUT"
-          if [ -z "$WRT_REPO" ]; then
-            # 没给地址：用传入的来源拼；来源也没给，就用声明
-            WRT_REPO="https://github.com/${WRT_SOURCE_INPUT:-$TARGET_SOURCE}.git"
-          fi
-
-          # 把克隆地址归一化成 owner/repo：https / http / ssh 三种写法，外加可选的 .git 后缀。
-          # 写成函数是因为同一条归一化要跑两次（一次由 WRT_REPO 推出产物名里的来源，
-          # 一次把传入的 WRT_REPO 与 target.conf 的声明对比）。抄两份的代价不是重复本身，
-          # 而是两条链会慢慢分叉——那会让"产物名"与"漂移告警"对同一个地址给出不同判断。
-          normalize_repo() {
-            local repo=${1:-}
-            repo=${repo#https://github.com/}
-            repo=${repo#http://github.com/}
-            repo=${repo#git@github.com:}
-            repo=${repo%.git}
-            printf '%s' "$repo"
-          }
-
-          # 由克隆地址归一化出 owner/repo（与下面告警用的归一化规则一致）
-          WRT_SOURCE=$(normalize_repo "$WRT_REPO")
-
-          # 传入值与 target.conf 的声明应当一致，不一致只告警不阻塞：
-          # 源码库换源/换分支是正常操作，阻塞会让发布卡死。真正的来源以实际克隆用的
-          # WRT_REPO/WRT_BRANCH 为准，这里的告警只是把"声明落后于传参"显式暴露出来。
-          # 只在真的传了值时才比：没传是"没有声明"，不是"声明不一致"，不该报警。
-          WRT_DECL_REPO=$(normalize_repo "$WRT_REPO_INPUT")
-          if [ -n "$WRT_REPO_INPUT" ] && [ "$WRT_DECL_REPO" != "$TARGET_SOURCE" ]; then
-            echo "::warning::WRT_REPO=$WRT_REPO_INPUT 与 targets/$WRT_TARGET/target.conf 的 TARGET_SOURCE=$TARGET_SOURCE 不一致（仍按 WRT_REPO 克隆）"
-          fi
-          # 同时传了 WRT_SOURCE 与 WRT_REPO、且两者指向不同来源时，WRT_SOURCE 会被上面的
-          # 归一化覆盖掉。克隆地址是权威（git 真的只用它），所以覆盖是对的；但不能**静默**
-          # 覆盖——用户填了 A、产物却按 B 命名时，日志里必须留下能解释这件事的一行。
-          # 两个值都写出来，读者才知道该改哪一个。
-          WRT_SOURCE_INPUT_NORMALIZED=$(normalize_repo "$WRT_SOURCE_INPUT")
-          if [ -n "$WRT_SOURCE_INPUT" ] && [ "$WRT_SOURCE_INPUT_NORMALIZED" != "$WRT_SOURCE" ]; then
-            echo "::warning::WRT_SOURCE=$WRT_SOURCE_INPUT 与由 WRT_REPO=$WRT_REPO 推出的来源 $WRT_SOURCE 不一致（仍按 WRT_REPO 命名产物）"
-          fi
-          if [ -n "$WRT_BRANCH_INPUT" ] && [ "$WRT_BRANCH_INPUT" != "$TARGET_BRANCH" ]; then
-            echo "::warning::WRT_BRANCH=$WRT_BRANCH_INPUT 与 targets/$WRT_TARGET/target.conf 的 TARGET_BRANCH=$TARGET_BRANCH 不一致（仍按 WRT_BRANCH 克隆）"
-          fi
-
-          # 缓存键的前半段：源码库 + 分支 + 构建主机。同一份源码编出的工具链在多个 target
-          # 之间是同一个，所以这一段不含 target 名——mt7981 与 mt7986 会共用同一份，这正是要的。
-          # 主机必须进键：缓存的是 staging_dir/host、build_dir/host 这类为构建主机编译的产物，
-          # 22.04 上编出的 host 工具被 24.04 静默复用属于跨环境错配，编得过但产物不可信。
-          # 主机标识取 /etc/os-release 的 ID-VERSION_ID（如 ubuntu-24.04），不用 $ImageOS：
-          # 后者是 Actions 的实现细节，自托管 runner 上不一定有。RUNNER_ARCH 一并带上，
-          # arm64 runner 的 host 工具同样不能与 x64 混用。
-          # 用短标识（owner-repo-branch-host）而不是完整路径，键才读得懂。
-          WRT_CACHE_SOURCE=${WRT_SOURCE//\//-}
-          WRT_CACHE_BRANCH=${WRT_BRANCH//\//-}
+          # 主机必须进缓存键：22.04 编出的 host 工具在 24.04 上复用属于跨环境错配。
+          WRT_CACHE_SOURCE=${WRT_CLONE_SLUG//\//-}
+          WRT_CACHE_BRANCH=${WRT_CLONE_BRANCH//\//-}
           WRT_CACHE_HOST="$(. /etc/os-release && echo "$ID-$VERSION_ID")-${RUNNER_ARCH:-unknown}"
           WRT_TOOLCHAIN_PREFIX="toolchain-$WRT_CACHE_SOURCE-$WRT_CACHE_BRANCH-$WRT_CACHE_HOST"
 
           {
             echo "WRT_DATE=$(TZ=UTC-8 date +"%y.%m.%d-%H.%M.%S")"
             echo "WRT_MARK=${GITHUB_REPOSITORY%%/*}"
-            # 回落后的三个值必须写回 $GITHUB_ENV：顶部 env: 块里的同名变量是把
-            # workflow_call 输入原样渲染出来的，没传时它们就是空串。下游的 Clone Code
-            # （git clone --branch "" 会直接失败）与发布说明读的是 env.WRT_REPO /
-            # env.WRT_BRANCH，只有在这里覆盖，它们才看得到"实际要用的那份源码"。
-            # Actions 里 $GITHUB_ENV 的写入会覆盖 workflow 级 env:，这条链是可靠的。
-            echo "WRT_REPO=$WRT_REPO"
-            echo "WRT_BRANCH=$WRT_BRANCH"
-            echo "WRT_SOURCE=$WRT_SOURCE"
-            # WRT_INFO 取自 WRT_SOURCE 而不是 target.conf 的 TARGET_SOURCE：
-            # 实际克隆用的是 WRT_REPO/WRT_BRANCH，产物名必须跟随"真正编进去的源码"，
-            # 否则两者不一致时会把固件标成另一个来源。target.conf 的 TARGET_SOURCE
-            # 只用于上面的漂移告警。WRT_SOURCE 已由 WRT_REPO 归一化得出（没传参时
-            # WRT_REPO 就来自声明），所以"跟随实际克隆来源"这条语义在任何传参组合下都成立。
-            echo "WRT_INFO=${WRT_SOURCE%%/*}"
+            echo "WRT_CLONE_URL=$WRT_CLONE_URL"
+            echo "WRT_CLONE_BRANCH=$WRT_CLONE_BRANCH"
+            echo "WRT_CLONE_SLUG=$WRT_CLONE_SLUG"
+            echo "WRT_INFO=${WRT_CLONE_SLUG%%/*}"
             echo "WRT_TOOLCHAIN_PREFIX=$WRT_TOOLCHAIN_PREFIX"
             echo "WRT_TARGET=$WRT_TARGET"
             echo "WRT_PLATFORM=$WRT_PLATFORM"
@@ -204,7 +110,7 @@ jobs:
       - name: Clone Code
         id: clone-code
         run: |
-          git clone --depth=1 --single-branch --branch $WRT_BRANCH $WRT_REPO ./wrt/
+          git clone --depth=1 --single-branch --branch $WRT_CLONE_BRANCH $WRT_CLONE_URL ./wrt/
 
           cd ./wrt/
           WRT_HASH=$(git rev-parse HEAD)
@@ -218,16 +124,16 @@ jobs:
 
       - name: Check Scripts
         run: |
-          find ./ -maxdepth 3 -type f -iregex ".*\(txt\|sh\)$" -exec dos2unix {} \; -exec chmod +x {} \;
+          git ls-files -z -- '*.sh' '*.txt' '*.config' '*.conf' '*.yml' |
+            xargs -0 -r dos2unix
+          git ls-files -z -- '*.sh' | xargs -0 -r chmod +x
 
       - name: Update Feeds
         run: |
           cd ./wrt/
 
-          # 保持原样：绝不重写 feeds.conf。
-          # 源码库的 feeds.conf.default 里带着闭源驱动 feeds（pon_drivers / pon_userspace），
-          # 用一份自写的 feeds.conf 覆盖它，会让这些包直接从编译里消失——而编译依然成功，
-          # 于是错误看起来是绿色的。改 feeds 的事属于 pre-config.sh（它跑在本 step 之后）。
+          # 绝不重写 feeds.conf.default：它带着闭源驱动 feeds（pon_drivers / pon_userspace），
+          # 覆盖后这些包会直接从编译里消失，而编译依然成功。改 feeds 走 target 的 hooks.sh。
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
@@ -235,43 +141,23 @@ jobs:
         run: |
           cd ./wrt/
 
-          # 配置前调用点：targets/<name>/scripts/pre-config.sh（改 feeds、改包源码）
-          # 缺失即静默跳过，只有配置文件、没有脚本的 target 也能构建。
-          PRE_CONFIG="$GITHUB_WORKSPACE/targets/$WRT_TARGET/scripts/pre-config.sh"
-          if [ -f "$PRE_CONFIG" ]; then
-            "$PRE_CONFIG"
-          else
-            echo "跳过 $PRE_CONFIG（该 target 未提供 pre-config.sh）"
-          fi
+          bash "$GITHUB_WORKSPACE/lib/hooks.sh" pre "$WRT_TARGET"
 
       - name: Custom Settings
         run: |
           cd ./wrt/
 
-          # .config 由 target 声明渲染而来：chip.config + packages.config + general.config + 设备开关。
-          # 设备清单、平台、子平台全部来自 targets/$WRT_TARGET/，workflow 不再自己拼配置文件、
-          # 也不再按名字猜"这是不是测试配置"——有没有设备、有哪些设备都写在声明里。
-          #
           # 用 >> 而不是 | tee：GitHub Actions 的 shell 带 pipefail，下游一旦提前退出，
           # 写端（管道左侧的命令）会收到 SIGPIPE(141) 并把整个 step 判失败。
           bash "$GITHUB_WORKSPACE/lib/target.sh" render "$WRT_TARGET" >> .config
 
-          # 配置后调用点：targets/<name>/scripts/post-config.sh（源码改写 + 修补，须在 make defconfig 之前）
-          POST_CONFIG="$GITHUB_WORKSPACE/targets/$WRT_TARGET/scripts/post-config.sh"
-          if [ -f "$POST_CONFIG" ]; then
-            "$POST_CONFIG"
-          else
-            echo "跳过 $POST_CONFIG（该 target 未提供 post-config.sh）"
-          fi
+          bash "$GITHUB_WORKSPACE/lib/hooks.sh" post "$WRT_TARGET"
 
           $GITHUB_WORKSPACE/.github/scripts/prepare-build-host.sh
 
           make defconfig -j$(nproc) && make clean -j$(nproc)
 
-      #缓存放在 defconfig 之后：指纹读的是最终的 .config，早于它就等于按未定型的配置算键。
-      #make clean 只删 build_dir/target-* 与 staging_dir/target-*（见 OpenWrt 顶层 Makefile 的 _clean），
-      #  碰不到 staging_dir/host*、staging_dir/toolchain-*、build_dir/host、build_dir/toolchain-*，
-      #  所以这个顺序不会把要恢复的东西删掉。
+      # 必须在 defconfig 之后：指纹读的是最终 .config（ADR-0007）。
       - name: Compute Toolchain Fingerprint
         id: fingerprint
         if: ${{ !inputs.WRT_TEST }}
@@ -284,11 +170,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           key: ${{env.WRT_TOOLCHAIN_PREFIX}}-${{steps.fingerprint.outputs.fingerprint}}
-          #刻意不给 restore-keys：只认整条指纹的精确命中。
-          #  写成前缀（toolchain-<源码库>-<分支>-）会匹配到任意一代，
-          #  而上游只改了一个 musl 补丁时，目录名（ARCH/GCCV/LIBC）根本不变，
-          #  于是旧工具链会被悄悄装回来——编得过，产物却和配置说的不是一回事。
-          #  未命中就是一次冷编，代价明确、看得见，比这好。
+          # 不给 restore-keys：前缀会命中旧一代工具链，编得过但产物与配置不符（ADR-0007）。
           path: |
             ./wrt/staging_dir/host
             ./wrt/staging_dir/toolchain-*
@@ -300,14 +182,8 @@ jobs:
         run: |
           cd ./wrt/
 
-          #缓存恢复出来的 mtime 是打包那一刻的，全部早于刚克隆的源码，
-          #  于是 timestamp.pl 判定"源码更新了"，tools 与 toolchain 会整段重编。
-          #  分两批 touch：
-          #  1) 普通文件 → 现在。它们是产物，比源码新才是对的。
-          #  2) 戳记 → now + 6 小时。戳记要一直压过源码，而编译过程本身也会写新源码文件；
-          #     6 小时取自实测最长构建 3h12m，留一倍余量。
-          #  所有戳记必须用同一个绝对时间：分多次 touch -d now+X 会差出微秒，
-          #  而 timestamp.pl 是严格比较，微秒级的落后同样会触发重编。
+          # 恢复出的 mtime 早于源码，直接编会整段重编。戳记推到 now + 6 小时，
+          # 且必须共用一个绝对时间：timestamp.pl 严格比较，微秒级落后也会重编（ADR-0007）。
           FUT=$(date -d 'now + 6 hours' '+%Y-%m-%d %H:%M:%S')
 
           for DIR in staging_dir/host staging_dir/toolchain-* build_dir/host build_dir/toolchain-*; do
@@ -322,8 +198,7 @@ jobs:
               -exec touch -h -d "$FUT" {} +
           done
 
-          #tools 阶段的入口戳记在 staging_dir 根下，不在上面任何目录里。
-          #  缺了它 tools/compile 会重跑一遍（约 10 分钟），所以单独补。
+          # tools 阶段的入口戳记在 staging_dir 根下，不在上面的目录里。
           for STAMP in staging_dir/.prepared staging_dir/host/.prepared; do
             if [ -e "$STAMP" ]; then
               touch -h -d "$FUT" "$STAMP"
@@ -332,7 +207,7 @@ jobs:
             fi
           done
 
-          #prepare-tmpinfo 的产物不在缓存里，缺了它 make 会先重跑一遍 tmpinfo。
+          # prepare-tmpinfo 的产物不在缓存里，缺了它 make 会先重跑一遍 tmpinfo。
           mkdir -p tmp && echo "1" > tmp/.build
 
           echo "restored toolchain cache: ${{steps.cache-restore.outputs.cache-matched-key}}"
@@ -362,9 +237,7 @@ jobs:
         id: cache-size
         if: ${{ !inputs.WRT_TEST && success() && steps.cache-restore.outputs.cache-hit != 'true' }}
         run: |
-          #先量体积再存：缓存没编出东西时存进去的是一份空壳，
-          #  之后每次命中都用这份空壳，症状是"命中了却照样重编"，极难查。
-          #  200 MB 是保守下限——真实的 host + toolchain 产物在 GB 级。
+          # 空壳缓存会让后续每次都"命中却重编"，极难查；200 MB 是保守下限。
           SIZE=$(du -sm ./wrt/staging_dir/host ./wrt/staging_dir/toolchain-* \
             ./wrt/build_dir/host ./wrt/build_dir/toolchain-* 2>/dev/null | awk '{s+=$1} END {print s+0}')
           echo "工具链产物：${SIZE} MB"
@@ -376,8 +249,7 @@ jobs:
           fi
 
       - name: Save Toolchain Cache
-        #continue-on-error：mt7981 与 mt7986 用同一份源码，指纹相同、键也相同，
-        #  两个 matrix job 会同时抢着存。后到的那个报"键已存在"是正常竞争，不该把编译判红。
+        # mt7981 与 mt7986 指纹相同，两个 job 会抢同一个键；后到的报"已存在"属正常竞争。
         continue-on-error: true
         if: ${{ !inputs.WRT_TEST && success() && steps.cache-restore.outputs.cache-hit != 'true' && steps.cache-size.outputs.skip != '1' }}
         uses: actions/cache/save@v5
@@ -405,7 +277,7 @@ jobs:
         run: |
           cd ./wrt/ && mkdir ./upload/
 
-          cp -f ./.config ./upload/Config-"$WRT_TARGET"-"$WRT_INFO"-"$WRT_BRANCH"-"$WRT_DATE".txt
+          cp -f ./.config ./upload/Config-"$WRT_TARGET"-"$WRT_INFO"-"$WRT_CLONE_BRANCH"-"$WRT_DATE".txt
 
           if [[ "$WRT_TEST" != 'true' ]]; then
             echo "WRT_KVER=$(find ./bin/targets/ -type f -name "*.manifest" -exec grep -oP '^kernel - \K[\d\.]+' {} \;)" >> $GITHUB_ENV
@@ -417,19 +289,17 @@ jobs:
             for FILE in $(find ./bin/targets/ -type f -iname "*$WRT_PLATFORM*") ; do
               EXT=$(basename $FILE | cut -d '.' -f 2-)
               NAME=$(basename $FILE | cut -d '.' -f 1 | grep -io "\($WRT_PLATFORM\).*")
-              NEW_FILE="$NAME"-"$WRT_INFO"-"$WRT_BRANCH"-"$WRT_WIFI"-"$WRT_DATE"."$EXT"
+              NEW_FILE="$NAME"-"$WRT_INFO"-"$WRT_CLONE_BRANCH"-"$WRT_WIFI"-"$WRT_DATE"."$EXT"
               mv -f $FILE ./upload/$NEW_FILE
             done
 
             find ./bin/targets/ -type f -exec mv -f {} ./upload/ \;
-
-            make clean -j$(nproc)
           fi
 
       - name: Release Firmware
         uses: softprops/action-gh-release@master
         with:
-          tag_name: ${{env.WRT_TARGET}}-${{env.WRT_INFO}}-${{env.WRT_BRANCH}}-${{env.WRT_DATE}}
+          tag_name: ${{env.WRT_TARGET}}-${{env.WRT_INFO}}-${{env.WRT_CLONE_BRANCH}}-${{env.WRT_DATE}}
           files: ./wrt/upload/*.*
           body: |
             这是个平台固件包，内含多个设备！
@@ -438,15 +308,15 @@ jobs:
 
             全系带闭源硬件加速，别问了！
 
-            源码：${{env.WRT_REPO}}
-            分支：${{env.WRT_BRANCH}}
+            源码：${{env.WRT_CLONE_URL}}
+            分支：${{env.WRT_CLONE_BRANCH}}
             提交：${{env.WRT_HASH}}
 
             配置：${{env.WRT_TARGET}}
             平台：${{env.WRT_PLATFORM}}
 
             登录地址：${{env.WRT_IP}}
-            登录密码：${{env.WRT_PW}}
+            登录密码：无
 
             WIFI名称：${{env.WRT_SSID}}
             WIFI密码：${{env.WRT_WORD}}

@@ -41,7 +41,7 @@ config WARP_CHIPSET
 
 ## 决定
 
-在每个 target 的 `chip.config` 里**显式硬编码**这两个符号：
+在每个 MTK target 的 `chip.config` 里**显式硬编码**这两个符号：
 
 ```
 CONFIG_WARP_VERSION=2
@@ -67,7 +67,7 @@ CONFIG_WARP_CHIPSET="mt7981"
   `package/mtk/drivers/warp/` 下确认该芯片被支持的版本，以及驱动认的芯片字符串。
 - `chip.config` 里这两个符号**看起来像冗余**（尤其 `WARP_VERSION=2` 可能恰好等于某个默认值），
   但它们不是冗余——它们是唯一让取值确定的来源。`targets/mt7981/chip.config` 与
-  `targets/mt7986/chip.config` 在这两行上方都有 `# @ 陷阱二` 注释说明这一点。
+  `targets/mt7986/chip.config` 在这两行上方各有一行指针，指向本 ADR。
 - 这两个符号的取值错误**不会被任何检查发现**：`lib/target.sh check` 只验证声明的自洽性，
   不验证取值是否匹配芯片。核对手段只有 `render` 之后人眼确认，以及编译后看 wifi 是否正常。
   这是已知的、被接受的盲区。
@@ -78,4 +78,4 @@ CONFIG_WARP_CHIPSET="mt7981"
 
 - [ADR-0002](0002-one-target-per-chip.md)：一款芯片一个 target，其中记录了另一个
   "看起来冗余、实则必要"的写法（`CONFIG_MTK_CHIP_*` 与 `CONFIG_MTK_FIRST_IF_*` 并存）。
-- `targets/README.md` 第 5 节第二个坑。
+- `targets/README.md` 的「三个坑」第二节。

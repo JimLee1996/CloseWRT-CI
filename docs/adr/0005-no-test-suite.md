@@ -29,12 +29,15 @@
 验证手段收敛为两条，都在真实路径上：
 
 ```sh
-bash lib/target.sh check <target>   # 声明自洽性：目录、四个键、三份配置、设备声明不越界
+bash lib/target.sh check <target>   # 声明自洽性：目录、四个键、必填角色文件、设备声明不越界
 ```
 
 以及手动跑一次 `CWRT-ALL` workflow，把 `TEST` 勾上（只输出配置文件不编固件）核对日志与产物。
 `WRT-CORE` 在 `WRT_TEST=true` 时跳过缓存、Rust 工具链、下载与编译，只走配置渲染到打包这一段，
 所以它验的正是 `lib/target.sh render` 拼出来的那份 `.config` 能不能被真实构建流程接受。
+
+改了 hooks（`lib/hooks.sh` 或 `targets/<name>/hooks.sh`）时再加一条：在真实源码树里跑
+`bash lib/hooks.sh pre|post <target>`，看 `FIX_SUMMARY` 的生效 / 无变化 / 失败 / 跳过计数。
 
 ## 理由
 
@@ -53,9 +56,9 @@ bash lib/target.sh check <target>   # 声明自洽性：目录、四个键、三
   改 `resolve-targets.sh` 的解析逻辑之后，唯一的验证是 `check` 与一次手动 `CWRT-ALL`
   （`TEST` 勾上）。这是被接受的：`check` 覆盖声明层，`TEST` 构建覆盖"配置能不能正确渲染
   出来并被真实构建流程接受"。
-- **ADR-0003 的"逐字节同步"护栏随之消失。** 两个 target 的 `pre-config.sh` / `post-config.sh`
-  同步回到人工纪律（改完 `diff` 一遍）。ADR-0003 里已记下这处退化。
-- **`targets/README.md` 的"坑"一节从"被断言钉住的解释"退化为纯文档。** 它仍然是新增 target 时
+- **ADR-0003 的"逐字节同步"护栏随之消失。** 两个 target 的 `hooks.sh` 与角色文件同步回到人工
+  纪律（改完 `diff` 一遍）。ADR-0003 里已记下这处退化。
+- **`targets/README.md` 的「三个坑」从"被断言钉住的解释"退化为纯文档。** 它仍然是新增 target 时
   唯一的路标，只是掏空它不再会有人报警——这一点由本 ADR 明确承担，而不是留成一处意外。
 - **`lib/target.sh check` 的地位上升。** 它现在是本地唯一的自动化检查，任何加强它的改动都值得做；
   反过来，`check` 能查的东西之外，不要指望有别的东西替你查。
@@ -73,4 +76,4 @@ bash lib/target.sh check <target>   # 声明自洽性：目录、四个键、三
 ## 相关
 
 - [ADR-0003](0003-repeat-is-deliberate.md)：重复是刻意的，其中记录了本次删除带来的同步护栏退化。
-- `README.md` 的「本地核对」一节与 `targets/README.md` 第 9 节：现行的验证入口。
+- `README.md` 的「本地核对」一节与 `targets/README.md` 的「本地验证」：现行的验证入口。

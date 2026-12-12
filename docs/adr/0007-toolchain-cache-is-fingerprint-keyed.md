@@ -112,7 +112,7 @@ GitHub 自己的 10 GB LRU 与 7 天未访问驱逐就够了。留着一个解�
 
 ## 后果
 
-- **`targets/*/general.config` 里的 `CONFIG_CCACHE=y` 全部删除。** 顺带的自愈效应：
+- **`targets/*/build.config` 里的 `CONFIG_CCACHE=y` 全部删除。** 顺带的自愈效应：
   `CONFIG_CCACHE` 会改变 `tools/compile` 的戳记文件名（戳记编码了启用的工具集合），
   所以删掉它会让 `tools/compile` 自动重跑一次——这是免费的、不需要额外处理的。
 - **缓存命中的收益集中在 `tools/compile`（约 10-15 分钟）与 `toolchain/compile`（约 11-16 分钟）。**

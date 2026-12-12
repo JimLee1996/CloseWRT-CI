@@ -42,18 +42,16 @@ feed 里的包依赖全是 `@TARGET_rtl9617c`，没有按设备名判断。因�
 
 真正的开关是 `CONFIG_MTK_FIRST_IF_MT7981=y`：
 
-| 文件 | 无效行 | 有效行 |
+| 文件 | 无效符号 | 有效符号 |
 |---|---|---|
-| `targets/mt7981/chip.config` | `:94 CONFIG_MTK_CHIP_MT7981=y` | `:109 CONFIG_MTK_FIRST_IF_MT7981=y` |
-| `targets/mt7986/chip.config` | `:95 CONFIG_MTK_CHIP_MT7986=y` | `:110 CONFIG_MTK_FIRST_IF_MT7986=y` |
+| `targets/mt7981/chip.config` | `CONFIG_MTK_CHIP_MT7981` | `CONFIG_MTK_FIRST_IF_MT7981` |
+| `targets/mt7986/chip.config` | `CONFIG_MTK_CHIP_MT7986` | `CONFIG_MTK_FIRST_IF_MT7986` |
 
 两行都保留（无效行不产生副作用，且能提示芯片型号），但**只有 `FIRST_IF` 那行是真正起作用的**。
 
 ## 后果
 
 - 设备清单按芯片切分，`mt7981` 与 `mt7986` 各自维护 `devices.txt`。
-- 两边的包选择目前**多重集相同**（各 68 行，`sort` 后 `diff` 无输出），但**字节不同**：
-  3 行位置不同（`mtkhqos_util` 在后一份里下移一行，`luci-app-turboacc-mtk` 与
-  `luci-i18n-turboacc-mtk-zh-cn` 下移两行），逐行比对时有 6 个行位置不同。
+- 两边的 `packages.config`、`build.config`、`diy.config` 与 `hooks.sh` 目前逐字节相同，
   按 ADR-0003 仍各自存放，不共享。
 - `CONFIG_WARP_VERSION` / `CONFIG_WARP_CHIPSET` 必须显式写死。原因见 ADR-0004。

@@ -53,7 +53,7 @@ Release 里只有固件。这影响的是"发行方身份"，不是"索引在构
 `kmod-mt7916-firmware`、`wpad-openssl`、`fitblk`、`kmod-usb-storage` 等）。这些包都编出来了，
 也都在索引里；坏的不是包，而是未签名索引让 apk 3.x 把整个仓库判为不可用。
 
-**当时的 workaround。** 在 `targets/an7581/scripts/post-config.sh` 里加
+**当时的 workaround。** 在 `targets/an7581/hooks.sh` 的 `post_config()` 里加
 `apk-target-allow-untrusted` FIX，用 `sed` 给 `include/image.mk` 的 `apk_target` 补
 `--allow-untrusted`。这个组合在 48472730200 上验证过能出固件。
 
@@ -70,7 +70,7 @@ Release 里只有固件。这影响的是"发行方身份"，不是"索引在构
 
 ## 决定
 
-**在 `targets/an7581/general.config` 里打开包索引签名，关掉每包签名与固件签名，
+**在 `targets/an7581/build.config` 里打开包索引签名，关掉每包签名与固件签名，
 保留 `CONFIG_USE_APK=y`。**
 
 ```
@@ -110,7 +110,7 @@ CONFIG_USE_APK=y
 - **信任根发生变化，而不只是体积变化。** `openwrt-keyring` 会把 immortalwrt 快照公钥
   装进 `/etc/apk/keys/`，设备从此信任这份公钥签的索引与包。若日后认为不该信任
   immortalwrt 快照密钥，正确的做法是换掉 keyring，而不是重新关掉索引签名。
-- **per-device rootfs 不再需要任何补丁。** `post-config.sh` 里不再有
+- **per-device rootfs 不再需要任何补丁。** `hooks.sh` 的 `post_config()` 里不再有
   `apk-target-allow-untrusted`，`apk_target` 走上游默认路径，FIX 汇总里也少一项。
 - **产物里仍然没有 `.sig` / `.ucert`。** `SIGN_FIRMWARE=n`，且 `key-build` 在 APK 路径下
   不存在；打开索引签名不会改变这一点。
@@ -133,6 +133,6 @@ CONFIG_USE_APK=y
 
 ## 相关
 
-- [ADR-0003](0003-repeat-is-deliberate.md)：`general.config` 按 target 独立存放，本决定只作用于 `an7581`。
+- [ADR-0003](0003-repeat-is-deliberate.md)：`build.config` 按 target 独立存放，本决定只作用于 `an7581`。
 - [ADR-0005](0005-no-test-suite.md)：验证靠 `bash lib/target.sh check an7581`，以及 `CWRT-ALL`
   勾 `TEST` 后核对 `Config-*.txt` 里 `CONFIG_SIGN_*` 的取值。
