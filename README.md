@@ -13,6 +13,7 @@
 | [`mt7981`](targets/mt7981/target.conf) | `chasey-dev/immortalwrt-mt798x-rebase` | `25.12` | `mediatek` / `filogic` | `zhao_7981r128-mtkuboot` |
 | [`mt7986`](targets/mt7986/target.conf) | 同上 | `25.12` | `mediatek` / `filogic` | `netcore_n60-pro-mtkuboot`、`netcore_n60-pro` |
 | [`rtl9617c`](targets/rtl9617c/target.conf) | `crysister/rtl9617c-immortalwrt` | `master` | `rtl9617c` / `generic` | TYFZA1 四变体、`tianyi_tyfca1_2p5g` |
+| [`rtl9617c-tyfca1-wifi`](targets/rtl9617c-tyfca1-wifi/target.conf) | `JimLee1996/rtl9617c-immortalwrt` | `feat/tyfca1-wifi` | `rtl9617c` / `generic` | `tianyi_tyfca1_2p5g` |
 | [`an7581`](targets/an7581/target.conf) | `JimLee1996/ponwrt` | `selfbuild` | `airoha` / `an7581` | `h3c_hm2004-du`、`nokia_xg-040g-md-ubi` |
 
 拆 target 的判据是**配置互斥**：一份配置只能服务一款芯片时各自成 target，没有互斥 `choice` 的
@@ -21,6 +22,11 @@
 `rtl9617c` 的 TYFCA1 是 1G PON 机型，**首次启动必须进 LuCI 把线路协议从默认的 `epon-d10g`
 改成 `gpon` 或 `epon`**，否则光纤上行无法注册（LAN 仍可用）。机型与变体的区别见
 [GLOSSARY.md](GLOSSARY.md)。
+
+`rtl9617c-tyfca1-wifi` 编的是 TYFCA1 WiFi 修复分支，只含 `tianyi_tyfca1_2p5g`，不编 TYFZA1；
+它没有 FTTR 下行光口与 FXS，因此不选 `openwrt-fttr` / `kmod-tyfza1-cane-fpga`。该分支从更早的
+`master` 分出，比 `crysister` 的 `master` 落后若干提交，TYFZA1 的驱动修复不在其中——这也是它
+不能与 `rtl9617c` 共用一个 target 的原因。
 
 **新增一台设备只改 `devices.txt` 一行；新增一条源码线只加一个目录。两种情况都不用动 workflow。**
 

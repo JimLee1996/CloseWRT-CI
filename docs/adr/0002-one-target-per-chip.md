@@ -24,7 +24,12 @@ MT7981/MT7986 属于前者，理由见下一节。反例是 `targets/rtl9617c/`�
 `RTL9617C_NI` / `_FE` / `_PON` 等符号只按平台开关；芯片差异落在各自的 DTS（TYFCA1 删掉
 1100/1150/1200 MHz OPP、补 625/900 MHz）与源码库 `image/Makefile` 的 `DEVICE_PACKAGES`；
 feed 里的包依赖全是 `@TARGET_rtl9617c`，没有按设备名判断。因此一份配置能同时编出两台设备的固件，
-不需要拆 target。给 TYFCA1 单开目录只会得到一份逐字节相同的配置，属于 ADR-0003 要避免的重复。
+不需要拆 target。
+
+**判据是配置是否互斥，不是设备是否同芯片；但**源码库**也是 target 的声明。** TYFCA1 另有一个
+`rtl9617c-tyfca1-wifi` target，理由不是芯片互斥，而是它编译另一条**源码库**分支
+（`JimLee1996/rtl9617c-immortalwrt@feat/tyfca1-wifi`）。那份配置与 `rtl9617c` 的差异只有
+设备清单、FTTR/FXS 包与源码分支，仍然不是芯片 `choice` 的结果。
 
 ## 理由
 

@@ -1,0 +1,5 @@
+# 天翼 TYFCA1（RTL9607DM，1G PON；注意不是 RTL9617C）。没有 FTTR 下行光口、没有 FXS。
+# 刷机注意：feed 的 /etc/config/pon 默认 mode='epon-d10g'，这是 10G 非对称 EPON，
+# TYFCA1 的光口不支持。首次启动必须进 LuCI 改成 gpon 或 epon，否则光纤上行不注册
+# （LAN 仍可用）。
+tianyi_tyfca1_2p5g

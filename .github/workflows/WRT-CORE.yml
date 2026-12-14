@@ -88,6 +88,8 @@ jobs:
           # 主机必须进缓存键：22.04 编出的 host 工具在 24.04 上复用属于跨环境错配。
           WRT_CACHE_SOURCE=${WRT_CLONE_SLUG//\//-}
           WRT_CACHE_BRANCH=${WRT_CLONE_BRANCH//\//-}
+          # 文件名与 tag 里不能出现 `/`：feat/tyfca1-wifi 会被 cp 当成目录路径而直接失败。
+          WRT_BRANCH_SLUG=${WRT_CLONE_BRANCH//\//-}
           WRT_CACHE_HOST="$(. /etc/os-release && echo "$ID-$VERSION_ID")-${RUNNER_ARCH:-unknown}"
           WRT_TOOLCHAIN_PREFIX="toolchain-$WRT_CACHE_SOURCE-$WRT_CACHE_BRANCH-$WRT_CACHE_HOST"
 
@@ -96,6 +98,7 @@ jobs:
             echo "WRT_MARK=${GITHUB_REPOSITORY%%/*}"
             echo "WRT_CLONE_URL=$WRT_CLONE_URL"
             echo "WRT_CLONE_BRANCH=$WRT_CLONE_BRANCH"
+            echo "WRT_BRANCH_SLUG=$WRT_BRANCH_SLUG"
             echo "WRT_CLONE_SLUG=$WRT_CLONE_SLUG"
             echo "WRT_INFO=${WRT_CLONE_SLUG%%/*}"
             echo "WRT_TOOLCHAIN_PREFIX=$WRT_TOOLCHAIN_PREFIX"
@@ -277,7 +280,7 @@ jobs:
         run: |
           cd ./wrt/ && mkdir ./upload/
 
-          cp -f ./.config ./upload/Config-"$WRT_TARGET"-"$WRT_INFO"-"$WRT_CLONE_BRANCH"-"$WRT_DATE".txt
+          cp -f ./.config ./upload/Config-"$WRT_TARGET"-"$WRT_INFO"-"$WRT_BRANCH_SLUG"-"$WRT_DATE".txt
 
           if [[ "$WRT_TEST" != 'true' ]]; then
             echo "WRT_KVER=$(find ./bin/targets/ -type f -name "*.manifest" -exec grep -oP '^kernel - \K[\d\.]+' {} \;)" >> $GITHUB_ENV
@@ -289,7 +292,7 @@ jobs:
             for FILE in $(find ./bin/targets/ -type f -iname "*$WRT_PLATFORM*") ; do
               EXT=$(basename $FILE | cut -d '.' -f 2-)
               NAME=$(basename $FILE | cut -d '.' -f 1 | grep -io "\($WRT_PLATFORM\).*")
-              NEW_FILE="$NAME"-"$WRT_INFO"-"$WRT_CLONE_BRANCH"-"$WRT_WIFI"-"$WRT_DATE"."$EXT"
+              NEW_FILE="$NAME"-"$WRT_INFO"-"$WRT_BRANCH_SLUG"-"$WRT_WIFI"-"$WRT_DATE"."$EXT"
               mv -f $FILE ./upload/$NEW_FILE
             done
 
@@ -299,7 +302,7 @@ jobs:
       - name: Release Firmware
         uses: softprops/action-gh-release@master
         with:
-          tag_name: ${{env.WRT_TARGET}}-${{env.WRT_INFO}}-${{env.WRT_CLONE_BRANCH}}-${{env.WRT_DATE}}
+          tag_name: ${{env.WRT_TARGET}}-${{env.WRT_INFO}}-${{env.WRT_BRANCH_SLUG}}-${{env.WRT_DATE}}
           files: ./wrt/upload/*.*
           body: |
             这是个平台固件包，内含多个设备！

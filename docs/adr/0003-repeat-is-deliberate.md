@@ -128,6 +128,22 @@ target 的手里。
 - `build.config` 的 `CONFIG_TARGET_ROOTFS_INITRAMFS=n`——新源码库把 `ramdisk` 列进了 `FEATURES`，
   不覆盖则默认 `y`。
 
+**`targets/rtl9617c-tyfca1-wifi/`（2026-12 新增，TYFCA1 WiFi 修复分支）** —— 从
+`targets/rtl9617c/` 整目录复制，指向 `JimLee1996/rtl9617c-immortalwrt@feat/tyfca1-wifi`。
+该分支从更早的 `master` 分出（比 `crysister` 的 `master` 落后 10 个提交），只带 TYFCA1 的
+WiFi XTAL 修复；TYFZA1 的驱动修复不在其中，所以不能把 `rtl9617c` 的 `TARGET_BRANCH` 改过去。
+这是**源码库**不同导致的第二个 target，不是芯片互斥。
+
+| 文件 | 偏离内容 | 原因 |
+|---|---|---|
+| `target.conf` | `TARGET_SOURCE` / `TARGET_BRANCH` 改为 `JimLee1996/rtl9617c-immortalwrt@feat/tyfca1-wifi` | 该分支只为 TYFCA1 的 WiFi 修复，尚未合入上游。 |
+| `devices.txt` | 只留 `tianyi_tyfca1_2p5g` | 该分支没有 TYFZA1 的最新驱动修复，不产出 TYFZA1 固件。 |
+| `hardware.config` | 删 `kmod-tyfza1-cane-fpga` | TYFCA1 没有 FTTR 下行光口。 |
+| `packages.config` | 删 `openwrt-fttr`、`luci-app-fttr`、`CONFIG_FTTR_PLATFORM_TIANYI_TYFZA1` | 同上；TYFCA1 没有 FTTR 与 FXS。 |
+
+其余文件（`hooks.sh`、`build.config`、`diy.config`）与 `rtl9617c` 逐字节相同，按本 ADR
+仍各自存放。
+
 **`targets/an7581/`（2026-12 新增，Airoha AN7581 源码线 `JimLee1996/ponwrt@selfbuild`）** ——
 同样是整目录复制再逐条改。这条源码线是仓库第一条非 MTK 的 `airoha` 平台，且它的默认配置
 来自一份完整的 `.config`，不能照抄。
