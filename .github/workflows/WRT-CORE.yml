@@ -190,14 +190,13 @@ jobs:
               -exec touch -h -d "$FUT" {} +
           done
 
-          # tools 阶段的入口戳记在 staging_dir 根下，不在上面的目录里。
-          for STAMP in staging_dir/.prepared staging_dir/host/.prepared; do
-            if [ -e "$STAMP" ]; then
-              touch -h -d "$FUT" "$STAMP"
-            else
-              echo "::warning::$STAMP 不存在（tools 大概没编完过，tools 阶段会重跑）"
-            fi
-          done
+          # STAGING_DIR 是 staging_dir/target-*，它的 .prepared 不在缓存里；缓存里只有 host/.prepared。
+          STAMP=staging_dir/host/.prepared
+          if [ -e "$STAMP" ]; then
+            touch -h -d "$FUT" "$STAMP"
+          else
+            echo "::warning::$STAMP 不存在（tools 大概没编完过，tools 阶段会重跑）"
+          fi
 
           # prepare-tmpinfo 的产物不在缓存里，缺了它 make 会先重跑一遍 tmpinfo。
           mkdir -p tmp && echo "1" > tmp/.build

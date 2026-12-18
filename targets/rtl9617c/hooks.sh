@@ -9,11 +9,6 @@ pre_config() {
 		echo "::warning::UPDATE_PACKAGE easytier 执行失败，已跳过"
 	fi
 
-	# -O2 下 PE 固件约 7.3 KiB，超出 mailbox 前的 7168 字节窗口；-Os 约 5.8 KiB（CWRT-ALL #175）。
-	FIX "rtl9617c-wfo-firmware-size" "./feeds/rtl9617c/rtl9617c-wfo/firmware/Makefile" \
-		sed -i 's/-fomit-frame-pointer -O2 -DPE_UPLINK/-fomit-frame-pointer -Os -DPE_UPLINK/' \
-		./feeds/rtl9617c/rtl9617c-wfo/firmware/Makefile
-
 	# 该脚本正常工作时必然改写守卫文件，包进 FIX 会被误判成"无变化"。
 	if ! ./feeds/rtl9617c/apply-luci-patches.sh; then
 		echo "::warning::apply-luci-patches.sh 执行失败，已跳过"

@@ -76,8 +76,8 @@ gcc 版本、binutils 版本、C 库、`toolchain/` 下的补丁才是它的输�
 
 **时间戳修正改成两批、且用同一个绝对时间。** 缓存里的 mtime 是打包那一刻的，全部早于刚克隆的
 源码，`timestamp.pl -n` 会判定"源码更新了"而让 `tools/compile` 与 `toolchain/compile` 整段重编。
-修正把普通文件 touch 到**现在**、把戳记（含 `staging_dir/.prepared` 与
-`staging_dir/host/.prepared`）推到 **`now + 6 小时`**。6 小时取自实测最长构建 3h12m，留一倍余量。
+修正把普通文件 touch 到**现在**、把戳记（含 `staging_dir/host/.prepared`）推到 **`now + 6 小时`**。
+6 小时取自实测最长构建 3h12m，留一倍余量。
 所有戳记必须用同一个绝对时间：分多次 `touch -d now+X` 会差出微秒，而 `timestamp.pl` 是严格比较，
 微秒级的落后同样会触发重编。
 

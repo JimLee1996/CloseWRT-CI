@@ -116,7 +116,6 @@ target 的手里。
 | `hooks.sh` | 删掉 6 条 FIX：`remove-attendedsysupgrade`、`theme-argon`、`theme-aurora`、`mini-diskmanager`、`luci-app-frpc`、`sing-box` | 在新源码库上全是空转：守卫路径恒缺、或 sed 模式匹配不到任何行。留着只会每次构建刷一串 `::warning::`，把真正有用的告警淹掉。 |
 | `hooks.sh` | 增加一次 `./feeds/rtl9617c/apply-luci-patches.sh` 调用（裸 `if ! … fi`，不包 `FIX`） | 该源码线的特色步骤：给 `feeds/luci` 打补丁，让 LuCI 首页展示 SoC 温度与 TRNG 熵源。不能包 `FIX`——它正常工作时必然改写守卫路径下的文件，会被判成"无变化"。 |
 | `hooks.sh` | `UPDATE_PACKAGE "easytier"` 保留不动 | 与 MTK 两份相同：`luci-app-easytier` 不在任何 feed 里，靠这一步取源码。 |
-| `hooks.sh` | 增加 `rtl9617c-wfo-firmware-size`：把 `feeds/rtl9617c/rtl9617c-wfo/firmware/Makefile` 里的 `-O2` 改成 `-Os` | 上游 PE 固件的 mailbox 钉在 IMEM 偏移 `0x2000`，代码窗口只有 7168 字节；`-O2` 在 clang 19/22 下约 7.3 KiB，链接期触发 `PE code overlaps mailbox`（CWRT-ALL #175 的失败原因）。`-Os` 约 5.8 KiB，ISA 不变。 |
 
 `packages.config` 与 `build.config` 有两处内容偏离：
 
@@ -136,7 +135,7 @@ target 的手里。
 | 无 `chip.config` | 不保留芯片角色文件 | 这条源码线没有 `CONFIG_MTK_*` / `CONFIG_WARP_*` 符号，空文件会让“没有芯片开关”与“忘了写”无法区分。 |
 | `build.config` | 内核 / 工具链段沿用仓库标准集，不跟 ponwrt 的默认值 | ponwrt 默认开 `GDB`、`KERNEL_KEYS`、`KERNEL_BLK_DEV_THROTTLING`、`PKG_CHECK_FORMAT_SECURITY`、`OPENSSL_PREFER_CHACHA_OVER_GCM`；本仓库其它 target 一律不开。这些是全局构建偏好而非 AN7581 的硬件需求。 |
 | `packages.config` | 全局不选 WiFi / NPU 包，只选 PON 栈与基础工具 | HM2004-DU 的 `kmod-mt7915e` / `kmod-mt7916-firmware` / `wpad-openssl` 由源码库 `image.mk` 的 `DEVICE_PACKAGES` 提供；全局选会让不带无线的 XG-040G-MD 也背上这些包。 |
-| `hooks.sh` | 删掉 `apply-luci-patches.sh` 调用与 `rtl9617c-wfo-firmware-size` 修补 | 两者都是 rtl9617c 源码线专属，ponwrt 上没有对应文件。 |
+| `hooks.sh` | 删掉 `apply-luci-patches.sh` 调用 | 该步骤是 rtl9617c 源码线专属，ponwrt 上没有对应文件。 |
 | `hooks.sh` | 保留 `UPDATE_PACKAGE "easytier"` | 与其它 target 相同：`luci-app-easytier` 不在任何 feed 里，靠这一步取源码。 |
 | `hooks.sh` | 删掉 7 条 FIX：`remove-attendedsysupgrade`、`theme-argon`、`theme-aurora`、`mini-diskmanager`、`luci-app-frpc`、`rust`、`tailscale` | 在 ponwrt 上全是空转：守卫路径恒缺、或 sed 模式匹配不到任何行。 |
 | `hooks.sh` | 新增 `config-generate-timezone` / `config-generate-zonename` | ponwrt 默认 `GMT0` / `UTC`，本仓库统一为 `CST-8` / `Asia/Shanghai`；两条一起改，避免 LuCI 显示不一致的值。 |
