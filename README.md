@@ -50,7 +50,7 @@ target 调用一次 `WRT-CORE`。`WRT-CORE` 内部按顺序：
 | feeds | `feeds update -a` / `install -a`，**不重写 `feeds.conf.default`** |
 | 配置前 | `lib/hooks.sh pre <target>`：改 feeds、换包源码 |
 | 渲染配置 | `lib/target.sh render` 拼出 `.config`：平台行 → 子平台行 → 设备行 → 各角色文件 |
-| 配置后 | `lib/hooks.sh post <target>`：改写源码默认值（IP、主机名、SSID）、打补丁、追加私有配置 |
+| 配置后 | `lib/hooks.sh post <target>`：改写源码默认值（IP、主机名）、打补丁、追加私有配置 |
 | 准备主机 | 复用 runner 的 Go；`make defconfig`；`make clean` |
 | 工具链缓存 | 按最终 `.config` 算指纹；命中就恢复并修正时间戳 |
 | 编译 | `make download` 后 `make -j`（失败回落 `make -j1 V=s`） |

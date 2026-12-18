@@ -22,10 +22,6 @@ post_config() {
 	FIX "luci-build-mark" "./feeds/luci/modules/luci-mod-status" \
 		find ./feeds/luci/modules/luci-mod-status/ -type f -name "10_system.js" -exec sed -i "s/(\(luciversion || ''\))/(\1) + (' \/ $WRT_MARK-$WRT_DATE')/g" {} +
 
-	local WIFI_FILE="./package/mtk/applications/mtwifi-cfg-ucode/files/lib/wifi/mtwifi.uc"
-	FIX "mtwifi-ssid" "$WIFI_FILE" \
-		sed -i "s/ImmortalWrt/$WRT_SSID/g; s/\"none\"/\"psk2+ccmp\", \"key\": \"$WRT_WORD\"/" "$WIFI_FILE"
-
 	local CFG_FILE="./package/base-files/files/bin/config_generate"
 	FIX "config-generate-ip" "$CFG_FILE" \
 		sed -i "s/192\.168\.[0-9]*\.[0-9]*/$WRT_IP/g" "$CFG_FILE"

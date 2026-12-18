@@ -27,10 +27,6 @@ post_config() {
 	FIX "luci-build-mark" "./feeds/luci/modules/luci-mod-status" \
 		find ./feeds/luci/modules/luci-mod-status/ -type f -name "10_system.js" -exec sed -i "s/(\(luciversion || ''\))/(\1) + (' \/ $WRT_MARK-$WRT_DATE')/g" {} +
 
-	local WIFI_FILE="./package/network/config/wifi-scripts/files/lib/wifi/mac80211.uc"
-	FIX "mac80211-ssid" "$WIFI_FILE" \
-		sed -i "s|\(set \${si}\.ssid=\)'[^']*'|\1'$WRT_SSID'|; s|\(set \${si}\.encryption=\)'[^']*'|\1'psk2+ccmp'|; s|\(set \${si}\.key=\)'[^']*'|\1'$WRT_WORD'|" "$WIFI_FILE"
-
 	local CFG_FILE="./package/base-files/files/bin/config_generate"
 	FIX "config-generate-ip" "$CFG_FILE" \
 		sed -i "s/192\.168\.[0-9]*\.[0-9]*/$WRT_IP/g" "$CFG_FILE"

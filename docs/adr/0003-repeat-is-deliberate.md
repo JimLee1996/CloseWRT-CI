@@ -114,7 +114,6 @@ target 的手里。
 | 文件 | 偏离内容 | 原因 |
 |---|---|---|
 | `hooks.sh` | 删掉 6 条 FIX：`remove-attendedsysupgrade`、`theme-argon`、`theme-aurora`、`mini-diskmanager`、`luci-app-frpc`、`sing-box` | 在新源码库上全是空转：守卫路径恒缺、或 sed 模式匹配不到任何行。留着只会每次构建刷一串 `::warning::`，把真正有用的告警淹掉。 |
-| `hooks.sh` | `mtwifi-ssid` → `mac80211-ssid`，改在 `package/network/config/wifi-scripts/files/lib/wifi/mac80211.uc` | 新源码库没有 MTK 的 `mtwifi-cfg-ucode`，默认 SSID/加密由 wifi-scripts 生成。 |
 | `hooks.sh` | 增加一次 `./feeds/rtl9617c/apply-luci-patches.sh` 调用（裸 `if ! … fi`，不包 `FIX`） | 该源码线的特色步骤：给 `feeds/luci` 打补丁，让 LuCI 首页展示 SoC 温度与 TRNG 熵源。不能包 `FIX`——它正常工作时必然改写守卫路径下的文件，会被判成"无变化"。 |
 | `hooks.sh` | `UPDATE_PACKAGE "easytier"` 保留不动 | 与 MTK 两份相同：`luci-app-easytier` 不在任何 feed 里，靠这一步取源码。 |
 | `hooks.sh` | 增加 `rtl9617c-wfo-firmware-size`：把 `feeds/rtl9617c/rtl9617c-wfo/firmware/Makefile` 里的 `-O2` 改成 `-Os` | 上游 PE 固件的 mailbox 钉在 IMEM 偏移 `0x2000`，代码窗口只有 7168 字节；`-O2` 在 clang 19/22 下约 7.3 KiB，链接期触发 `PE code overlaps mailbox`（CWRT-ALL #175 的失败原因）。`-Os` 约 5.8 KiB，ISA 不变。 |
@@ -140,7 +139,6 @@ target 的手里。
 | `hooks.sh` | 删掉 `apply-luci-patches.sh` 调用与 `rtl9617c-wfo-firmware-size` 修补 | 两者都是 rtl9617c 源码线专属，ponwrt 上没有对应文件。 |
 | `hooks.sh` | 保留 `UPDATE_PACKAGE "easytier"` | 与其它 target 相同：`luci-app-easytier` 不在任何 feed 里，靠这一步取源码。 |
 | `hooks.sh` | 删掉 7 条 FIX：`remove-attendedsysupgrade`、`theme-argon`、`theme-aurora`、`mini-diskmanager`、`luci-app-frpc`、`rust`、`tailscale` | 在 ponwrt 上全是空转：守卫路径恒缺、或 sed 模式匹配不到任何行。 |
-| `hooks.sh` | `mtwifi-ssid` → `mac80211-ssid`，改在 `package/network/config/wifi-scripts/files/lib/wifi/mac80211.uc` | ponwrt 没有 MTK 的 `mtwifi-cfg-ucode`，默认 SSID/加密由 wifi-scripts 生成。 |
 | `hooks.sh` | 新增 `config-generate-timezone` / `config-generate-zonename` | ponwrt 默认 `GMT0` / `UTC`，本仓库统一为 `CST-8` / `Asia/Shanghai`；两条一起改，避免 LuCI 显示不一致的值。 |
 | `hooks.sh` | 不带上游的 WED / NPU 兼容补丁 | `selfbuild` 自带这些补丁，本仓库再打一遍会与上游冲突。 |
 | `packages.config` | 显式写 `luci` 与 `LUCI_LANG_zh_Hans` | ponwrt 把 `DEFAULT_PACKAGES.tweak` 注释掉了，LuCI 没有隐式来源；`default-settings-chn` 依赖 `@LUCI_LANG_zh_Hans`。 |

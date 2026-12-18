@@ -41,7 +41,7 @@ if [ ! -f "$HOOKS" ]; then
 	exit 0
 fi
 
-: "${WRT_IP:=}" "${WRT_NAME:=}" "${WRT_SSID:=}" "${WRT_WORD:=}"
+: "${WRT_IP:=}" "${WRT_NAME:=}"
 : "${WRT_MARK:=}" "${WRT_DATE:=}" "${WRT_PACKAGE:=}"
 
 # shellcheck disable=SC1090
