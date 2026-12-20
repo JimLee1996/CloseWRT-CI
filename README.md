@@ -13,7 +13,7 @@
 | [`mt7981`](targets/mt7981/target.conf) | `chasey-dev/immortalwrt-mt798x-rebase` | `25.12` | `mediatek` / `filogic` | `zhao_7981r128-mtkuboot` |
 | [`mt7986`](targets/mt7986/target.conf) | 同上 | `25.12` | `mediatek` / `filogic` | `netcore_n60-pro-mtkuboot`、`netcore_n60-pro` |
 | [`rtl9617c`](targets/rtl9617c/target.conf) | `crysister/rtl9617c-immortalwrt` | `master` | `rtl9617c` / `generic` | TYFZA1 四变体、`tianyi_tyfca1_2p5g` |
-| [`an7581`](targets/an7581/target.conf) | `JimLee1996/ponwrt` | `selfbuild` | `airoha` / `an7581` | `h3c_hm2004-du`、`nokia_xg-040g-md-ubi` |
+| [`an7581`](targets/an7581/target.conf) | `wuziwei/ponwrt-AN7581` | `master` | `airoha` / `an7581` | `h3c_hm2004-du`、`nokia_xg-040g-md-ubi` |
 
 拆 target 的判据是**配置互斥**：一份配置只能服务一款芯片时各自成 target，没有互斥 `choice` 的
 机型可以共用一个 target（[ADR-0002](docs/adr/0002-one-target-per-chip.md)）。

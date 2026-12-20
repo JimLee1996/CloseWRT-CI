@@ -126,7 +126,7 @@ target 的手里。
 - `build.config` 的 `CONFIG_TARGET_ROOTFS_INITRAMFS=n`——新源码库把 `ramdisk` 列进了 `FEATURES`，
   不覆盖则默认 `y`。
 
-**`targets/an7581/`（2026-12 新增，Airoha AN7581 源码线 `JimLee1996/ponwrt@selfbuild`）** ——
+**`targets/an7581/`（2026-12 新增，Airoha AN7581 源码线 `wuziwei/ponwrt-AN7581@master`）** ——
 同样是整目录复制再逐条改。这条源码线是仓库第一条非 MTK 的 `airoha` 平台，且它的默认配置
 来自一份完整的 `.config`，不能照抄。
 
@@ -134,13 +134,14 @@ target 的手里。
 |---|---|---|
 | 无 `chip.config` | 不保留芯片角色文件 | 这条源码线没有 `CONFIG_MTK_*` / `CONFIG_WARP_*` 符号，空文件会让“没有芯片开关”与“忘了写”无法区分。 |
 | `build.config` | 内核 / 工具链段沿用仓库标准集，不跟 ponwrt 的默认值 | ponwrt 默认开 `GDB`、`KERNEL_KEYS`、`KERNEL_BLK_DEV_THROTTLING`、`PKG_CHECK_FORMAT_SECURITY`、`OPENSSL_PREFER_CHACHA_OVER_GCM`；本仓库其它 target 一律不开。这些是全局构建偏好而非 AN7581 的硬件需求。 |
-| `packages.config` | 全局不选 WiFi / NPU 包，只选 PON 栈与基础工具 | HM2004-DU 的 `kmod-mt7915e` / `kmod-mt7916-firmware` / `wpad-openssl` 由源码库 `image.mk` 的 `DEVICE_PACKAGES` 提供；全局选会让不带无线的 XG-040G-MD 也背上这些包。 |
+| `packages.config` | 全局选 SoC NPU 固件与 NPU / cpufreq 的 LuCI 应用；MT7916 98K Wi-Fi NPU 固件仍由源码库 `image/an7581.mk` 的 `DEVICE_PACKAGES` 按机型提供 | `airoha-en7581-npu-firmware`、`luci-app-airoha-npu`、`luci-app-cpufreq` 是所有 AN7581 设备共用的基础能力；`airoha-en7581-mt7916-npu-firmware` 只属于带 MT7916 无线的机型，全局选会让不带无线的 XG-040G-MD 也背上无线包。 |
 | `hooks.sh` | 删掉 `apply-luci-patches.sh` 调用 | 该步骤是 rtl9617c 源码线专属，ponwrt 上没有对应文件。 |
 | `hooks.sh` | 保留 `UPDATE_PACKAGE "easytier"` | 与其它 target 相同：`luci-app-easytier` 不在任何 feed 里，靠这一步取源码。 |
 | `hooks.sh` | 删掉 7 条 FIX：`remove-attendedsysupgrade`、`theme-argon`、`theme-aurora`、`mini-diskmanager`、`luci-app-frpc`、`rust`、`tailscale` | 在 ponwrt 上全是空转：守卫路径恒缺、或 sed 模式匹配不到任何行。 |
 | `hooks.sh` | 新增 `config-generate-timezone` / `config-generate-zonename` | ponwrt 默认 `GMT0` / `UTC`，本仓库统一为 `CST-8` / `Asia/Shanghai`；两条一起改，避免 LuCI 显示不一致的值。 |
-| `hooks.sh` | 不带上游的 WED / NPU 兼容补丁 | `selfbuild` 自带这些补丁，本仓库再打一遍会与上游冲突。 |
+| `hooks.sh` | 不带上游的 WED / NPU 兼容补丁 | `wuziwei/ponwrt-AN7581` 自带这些补丁，本仓库再打一遍会与上游冲突。 |
 | `packages.config` | 显式写 `luci` 与 `LUCI_LANG_zh_Hans` | ponwrt 把 `DEFAULT_PACKAGES.tweak` 注释掉了，LuCI 没有隐式来源；`default-settings-chn` 依赖 `@LUCI_LANG_zh_Hans`。 |
+| `build.config` | 显式开 `CONFIG_BUSYBOX_CONFIG_DEVMEM=y` 与 `CONFIG_KERNEL_DEBUG_FS=y` | `luci-app-airoha-npu` 的 Frame Engine 与 overclock 依赖 busybox `devmem`，PPE flow 表依赖 debugfs；不显式写会随源码库默认值漂移，页面静默缺区块。 |
 | `build.config` | 开 `CONFIG_TARGET_ROOTFS_INITRAMFS=y` | `image.mk` 用 `-recovery.itb` 作 initramfs 后缀，不打开就没有恢复镜像。 |
 | `build.config` | 包索引签名开，每包签名与固件签名关，保留 `CONFIG_USE_APK=y` | 理由见 [ADR-0008](0008-disable-image-signing.md)。 |
 

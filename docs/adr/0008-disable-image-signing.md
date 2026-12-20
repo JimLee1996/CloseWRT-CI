@@ -6,7 +6,7 @@
 
 ## 背景
 
-`JimLee1996/ponwrt` 的默认配置开着四个签名开关：
+`wuziwei/ponwrt-AN7581`（延续 `JimLee1996/ponwrt` 的默认值）开着四个签名开关：
 
 ```
 CONFIG_SIGNED_PACKAGES=y
