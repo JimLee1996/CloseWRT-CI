@@ -8,6 +8,32 @@ pre_config() {
 	if ! UPDATE_PACKAGE "easytier" "EasyTier/luci-app-easytier" "main"; then
 		echo "::warning::UPDATE_PACKAGE easytier 执行失败，已跳过"
 	fi
+
+	local PON_DAEMONS="./feeds/pon_userspace/airoha-pon-daemons/Makefile"
+	local PONCTL="./feeds/pon_userspace/airoha-ponctl/Makefile"
+	local RUST_FEED="./feeds/packages/lang/rust/rust-package.mk"
+	local CORE_RUST="./include/rust-package.mk"
+
+	if [ -d "./feeds/pon_userspace" ] && [ ! -f "$RUST_FEED" ] && [ -f "$CORE_RUST" ]; then
+		FIX "pon-userspace-rust-daemons" "$PON_DAEMONS" \
+			sed -i \
+				-e '/^PKG_BUILD_DEPENDS:=rust\/host$/d' \
+				-e 's|^include \$(TOPDIR)/feeds/packages/lang/rust/rust-package\.mk$|PKG_SKIP_DOWNLOAD:=1\ninclude $(INCLUDE_DIR)/rust-package.mk|' \
+				-e 's|\$(RUST_ARCH_DEPENDS)|$(RUST_PKG_DEPENDS)|g' \
+				"$PON_DAEMONS"
+
+		FIX "pon-userspace-rust-ponctl" "$PONCTL" \
+			sed -i \
+				-e '/^PKG_BUILD_DEPENDS:=rust\/host$/d' \
+				-e 's|^include \$(TOPDIR)/feeds/packages/lang/rust/rust-package\.mk$|PKG_SKIP_DOWNLOAD:=1\ninclude $(INCLUDE_DIR)/rust-package.mk|' \
+				-e 's|\$(RUST_ARCH_DEPENDS)|$(RUST_PKG_DEPENDS)|g' \
+				"$PONCTL"
+
+		if ! ./scripts/feeds install -p pon_userspace -f; then
+			echo "::warning::重新安装 pon_userspace feed 失败，已跳过"
+		fi
+		rm -f ./tmp/.packageinfo ./tmp/.config-package.in 2>/dev/null || true
+	fi
 }
 
 post_config() {
