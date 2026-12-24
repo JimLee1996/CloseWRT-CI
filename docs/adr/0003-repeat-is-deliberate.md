@@ -126,6 +126,13 @@ target 的手里。
 - `build.config` 的 `CONFIG_TARGET_ROOTFS_INITRAMFS=n`——新源码库把 `ramdisk` 列进了 `FEATURES`，
   不覆盖则默认 `y`。
 
+**`targets/rtl9617c-tyfca1/`（2026-12 新增，TYFCA1 从光猫 target）** —— 从 `rtl9617c` 拆出后，
+除按设备精简包集外，还固定使用 `rtl9617c-pon-control` 的 OMCI 光功率修复分支。
+
+| 文件 | 偏离内容 | 原因 |
+|---|---|---|
+| `hooks.sh` | 增加 `UPDATE_PACKAGE "rtl9617c-pon-control" "JimLee1996/rtl9617c-pon-control" "fix/omci-optical-power"`，成功后移除 `package/feeds/rtl9617c/rtl9617c-pon-control` | TYFCA1 需要该分支的 OMCI 光功率上报修复；同名 feed 包会覆盖 `package/` 下的替换，必须移除链接。 |
+
 **`targets/an7581/`（2026-12 新增，Airoha AN7581 源码线 `wuziwei/ponwrt-AN7581@master`）** ——
 同样是整目录复制再逐条改。这条源码线是仓库第一条非 MTK 的 `airoha` 平台，且它的默认配置
 来自一份完整的 `.config`，不能照抄。

@@ -3,6 +3,13 @@
 # Copyright (C) 2026 VIKINGYFY
 
 pre_config() {
+	if ! UPDATE_PACKAGE "rtl9617c-pon-control" "JimLee1996/rtl9617c-pon-control" "fix/omci-optical-power"; then
+		echo "::warning::UPDATE_PACKAGE rtl9617c-pon-control 执行失败，已跳过"
+	else
+		# 同名 feed 包会覆盖 package/ 下的替换，必须移除链接。
+		rm -rf ./package/feeds/rtl9617c/rtl9617c-pon-control
+	fi
+
 	# 该脚本正常工作时必然改写守卫文件，包进 FIX 会被误判成"无变化"。
 	if ! ./feeds/rtl9617c/apply-luci-patches.sh; then
 		echo "::warning::apply-luci-patches.sh 执行失败，已跳过"
