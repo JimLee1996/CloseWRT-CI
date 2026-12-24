@@ -1,0 +1,5 @@
+# 天翼 TYFCA1（RTL9607DM，1G PON；注意不是 RTL9617C）
+# 角色：从光猫。br-lan 承载 pon0、lan1、lan2 与 WiFi；lan 通过 DHCP client 从主光猫取地址，
+# lan_static 是 192.168.2.1/24 的本地静态管理地址且不提供 DHCP。
+# PON 模式由 feed 的 90-rtl9617c-pon-mode 在首启自动设为 gpon，不需要进 LuCI 手工切换。
+tianyi_tyfca1_2p5g

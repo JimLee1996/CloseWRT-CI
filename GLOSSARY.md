@@ -41,11 +41,11 @@ _Avoid_: 源, 仓库列表
 _Avoid_: 用 FTTR 指代 PON 上行, 光猫
 
 **主光猫**:
-FTTR 链路的上行网关，TYFZA1 承担此角色：LAN 默认 `192.168.1.1/24`，保留 DHCPv4 server，负责下行 FTTR 与主网关功能。
+FTTR 链路的上行网关，TYFZA1 承担此角色，由 `rtl9617c` target 构建：LAN 默认 `192.168.1.1/24`，保留 DHCPv4 server，负责下行 FTTR 与主网关功能。
 _Avoid_: 主路由, 主机
 
 **从光猫**:
-接在主光猫下行光口或 LAN 侧的桥接设备，TYFCA1 承担此角色：`br-lan` 汇总 PON、LAN 与 WiFi，`lan` 作为 DHCP client 从主光猫获取管理地址，`lan_static` 提供 `192.168.2.1/24` 本地静态管理地址且不分配 DHCP。
+接在主光猫下行光口或 LAN 侧的桥接设备，TYFCA1 承担此角色，由 `rtl9617c-tyfca1` target 构建：`br-lan` 汇总 PON、LAN 与 WiFi，`lan` 作为 DHCP client 从主光猫获取管理地址，`lan_static` 提供 `192.168.2.1/24` 本地静态管理地址且不分配 DHCP。
 _Avoid_: 子路由, 从路由
 
 **FPGA 光口前端**:
@@ -57,7 +57,7 @@ _Avoid_: 用 FPGA 指代整个 FTTR 功能
 _Avoid_: 自定义包, 额外插件
 
 **包集分道**:
-各 **target** 的用户态包与内核模块按自身**设备**的实测结果独立演进，不追求跨 **target** 一致。共享的是**源码库**与**工具链**，不是包清单。
+各 **target** 的用户态包与内核模块按自身**设备**的实测结果独立演进，不追求跨 **target** 一致；角色或包集无法在一份配置里正向表达时拆 target。共享的是**源码库**与**工具链**，不是包清单。
 _Avoid_: 包集统一, 基线同步
 
 **固件发布（release）**:
