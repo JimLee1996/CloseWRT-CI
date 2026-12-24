@@ -1,0 +1,207 @@
+diff --git a/omci/src/lib.rs b/omci/src/lib.rs
+index 292dc1f..e88e317 100644
+--- a/omci/src/lib.rs
++++ b/omci/src/lib.rs
+@@ -85,6 +85,36 @@ pub unsafe extern "C" fn rtl9617c_omci_epoch(agent: *mut Agent) {
+     agent.mib.reset_security_session();
+ }
+
++/// Update ANI-G optical power attributes from BOSA raw values.
++///
++/// Returns 1 when the MIB changed, 0 when unchanged, and -EINVAL when the
++/// agent pointer is null.  Read-only response caches are discarded when the
++/// value changes; cached mutating requests remain to preserve SET idempotency.
++#[no_mangle]
++pub unsafe extern "C" fn rtl9617c_omci_update_optical(
++    agent: *mut Agent,
++    rx_raw: u16,
++    tx_raw: u16,
++) -> i32 {
++    let Some(agent) = agent.as_mut() else { return -22 };
++    if !agent.mib.update_optical_power(rx_raw, tx_raw) {
++        return 0;
++    }
++    agent.cache.retain(|(data, _)| {
++        Request::parse(data).map_or(true, |request| {
++            matches!(
++                request.action,
++                protocol::ACTION_CREATE
++                    | protocol::ACTION_DELETE
++                    | protocol::ACTION_SET
++                    | protocol::ACTION_SET_TABLE
++                    | protocol::ACTION_MIB_RESET
++            )
++        })
++    });
++    1
++}
++
+ #[no_mangle]
+ pub unsafe extern "C" fn rtl9617c_omci_led_auth(agent: *const Agent) -> u8 {
+     agent.as_ref().map_or(0, |agent| agent.led_auth)
+@@ -822,4 +852,51 @@ mod tests {
+         let _ = &mut identity;
+         unsafe { rtl9617c_omci_free(agent) };
+     }
++
++    #[test]
++    fn optical_power_updates_ani_g_and_invalidates_get_cache() {
++        fn get_ani_g(agent: *mut Agent) -> [u8; protocol::BASELINE_LEN] {
++            let mut request = [0u8; protocol::BASELINE_LEN];
++            request[0..2].copy_from_slice(&0x1234u16.to_be_bytes());
++            request[2] = protocol::ACTION_GET;
++            request[3] = protocol::DEVICE_ID_BASELINE;
++            request[4..6].copy_from_slice(&schema::CLASS_ANI_G.to_be_bytes());
++            request[6..8].copy_from_slice(&0x8001u16.to_be_bytes());
++            request[8..10].copy_from_slice(&0x0044u16.to_be_bytes());
++            let mut response = [0u8; protocol::BASELINE_LEN];
++            let length = unsafe {
++                rtl9617c_omci_dispatch(
++                    agent,
++                    request.as_ptr(),
++                    request.len(),
++                    response.as_mut_ptr(),
++                    response.len(),
++                    0,
++                )
++            };
++            assert_eq!(length, protocol::BASELINE_LEN as i32);
++            response
++        }
++
++        let identity = test_identity();
++        let agent = unsafe { rtl9617c_omci_new(&identity) };
++        assert!(!agent.is_null());
++
++        let first = get_ani_g(agent);
++        assert_eq!(&first[11..13], &0x8000u16.to_be_bytes());
++        assert_eq!(&first[13..15], &0x8000u16.to_be_bytes());
++
++        assert_eq!(unsafe { rtl9617c_omci_update_optical(agent, 144, 5651) }, 1);
++        let second = get_ani_g(agent);
++        assert_eq!(&second[11..13], &0xdc08u16.to_be_bytes());
++        assert_eq!(&second[13..15], &0xfb29u16.to_be_bytes());
++
++        assert_eq!(unsafe { rtl9617c_omci_update_optical(agent, 144, 5651) }, 0);
++        assert_eq!(unsafe { rtl9617c_omci_update_optical(agent, 0, 0) }, 1);
++        let unavailable = get_ani_g(agent);
++        assert_eq!(&unavailable[11..13], &0x8000u16.to_be_bytes());
++        assert_eq!(&unavailable[13..15], &0x8000u16.to_be_bytes());
++
++        unsafe { rtl9617c_omci_free(agent) };
++    }
+ }
+diff --git a/omci/src/mib.rs b/omci/src/mib.rs
+index 382053b..efff315 100644
+--- a/omci/src/mib.rs
++++ b/omci/src/mib.rs
+@@ -29,10 +29,41 @@ const VEIP_ENTITY: u16 = 0x0a01;
+ const ONU2_G_CONNECTIVITY_CAPABILITY: u16 = 0x007f;
+ // Realtek OEM mib_EnhancedSecCtl.so generates 3 x 16 = 48 bytes in Attr 5.
+ const ENHANCED_SECURITY_ONU_CHALLENGE_ROWS: usize = 3;
+-// G.988 9.2.1: ANI-G defaults when DDM telemetry is not wired into OMCI.
++// G.988 9.2.1: ANI-G optical power defaults when DDM telemetry is unavailable.
+ const ANI_G_GEM_BLOCK_LENGTH: u16 = 48;
+ const ANI_G_OPTICAL_UNSUPPORTED: u16 = 0x8000;
+ const ANI_G_RESPONSE_TIME_NS: u16 = 35_000;
++const OPTICAL_POWER_STEP_DBM: f64 = 0.002;
++
++fn optical_power_omci(raw: u16) -> u16 {
++    if raw == 0 {
++        return ANI_G_OPTICAL_UNSUPPORTED;
++    }
++    // Match the OEM conversion (raw / 10000 = mW), then encode in the
++    // G.988 signed 0.002 dBm representation.
++    let dbm = 10.0 * (f64::from(raw) * 0.0001).log10();
++    let encoded = (dbm / OPTICAL_POWER_STEP_DBM).round();
++    if !encoded.is_finite() || encoded < i16::MIN as f64 || encoded > i16::MAX as f64 {
++        ANI_G_OPTICAL_UNSUPPORTED
++    } else {
++        (encoded as i16) as u16
++    }
++}
++
++fn set_optical_power_attributes(entity: &mut ManagedEntity, rx: u16, tx: u16) -> bool {
++    let mut changed = false;
++    for (index, value) in [(10, rx), (14, tx)] {
++        let Some(attribute) = entity.attributes.get_mut(&index) else {
++            continue;
++        };
++        let bytes = value.to_be_bytes().to_vec();
++        if attribute.value != bytes {
++            attribute.value = bytes;
++            changed = true;
++        }
++    }
++    changed
++}
+
+ #[derive(Clone, Debug, Eq, PartialEq)]
+ pub struct AttributeValueChange {
+@@ -1227,6 +1258,20 @@ impl Mib {
+         std::mem::take(&mut self.attribute_value_changes)
+     }
+
++    /// Update the ANI-G optical power attributes from BOSA raw ADC values.
++    ///
++    /// The driver raw values use the OEM 1/10000 mW scale.  G.988 class 263
++    /// attributes 10 (receive) and 14 (transmit) use signed 16-bit values in
++    /// 0.002 dBm units, with 0x8000 denoting an unavailable reading.
++    pub fn update_optical_power(&mut self, rx_raw: u16, tx_raw: u16) -> bool {
++        let rx = optical_power_omci(rx_raw);
++        let tx = optical_power_omci(tx_raw);
++        let Some(entity) = self.entities.get_mut(&(CLASS_ANI_G, 0x8001)) else {
++            return false;
++        };
++        set_optical_power_attributes(entity, rx, tx)
++    }
++
+     fn handle_set_table(&mut self, request: &Request<'_>) -> Response {
+         let class_known = self.known_classes.contains(&request.class_id);
+         let Some(entity) = self
+diff --git a/src/pon-omci.h b/src/pon-omci.h
+index 778a744..edcc2ee 100644
+--- a/src/pon-omci.h
++++ b/src/pon-omci.h
+@@ -33,6 +33,7 @@ int rtl9617c_omci_session_key(struct omci_agent *agent, uint8_t *output);
+ void rtl9617c_omci_key_complete(struct omci_agent *agent, bool installed);
+ int rtl9617c_omci_notification(struct omci_agent *agent, uint8_t *output, size_t output_capacity);
+ void rtl9617c_omci_epoch(struct omci_agent *agent);
++int rtl9617c_omci_update_optical(struct omci_agent *agent, uint16_t rx_raw, uint16_t tx_raw);
+ bool rtl9617c_omci_take_mib_commit(struct omci_agent *agent);
+ int rtl9617c_omci_dump_mib(const struct omci_agent *agent, uint8_t **output, size_t *output_length);
+ void rtl9617c_omci_free_dump(uint8_t *output, size_t output_length);
+diff --git a/src/pon-omcid.c b/src/pon-omcid.c
+index 8d8cbcc..e4be656 100644
+--- a/src/pon-omcid.c
++++ b/src/pon-omcid.c
+@@ -282,6 +282,21 @@ static void read_attribute(const char *name, char *output, size_t capacity)
+ 	read_path(path, output, capacity);
+ }
+
++static void refresh_optical_power(struct omci_agent *agent)
++{
++	char transceiver[256];
++	unsigned int rx_power = 0, tx_power = 0;
++
++	read_attribute("transceiver", transceiver, sizeof(transceiver));
++	if (sscanf(transceiver,
++		   "temperature_raw=%*d voltage_raw=%*u bias_raw=%*u tx_power_raw=%u rx_power_raw=%u",
++		   &tx_power, &rx_power) != 2 || rx_power > UINT16_MAX || tx_power > UINT16_MAX) {
++		rx_power = 0;
++		tx_power = 0;
++	}
++	rtl9617c_omci_update_optical(agent, (uint16_t)rx_power, (uint16_t)tx_power);
++}
++
+ /* Find "key=value" in a space-separated driver line.  Empty means absent;
+  * callers emit null rather than a zero that could be mistaken for healthy. */
+ static bool attribute_token(const char *text, const char *key, char *output, size_t capacity)
+@@ -865,6 +880,7 @@ int main(int argc, char **argv)
+ 			backend_result = put_file(PON_SYSFS "omci_broadcast", broadcast, sizeof(broadcast));
+ 			secure_zero(broadcast, sizeof(broadcast));
+ 		}
++		refresh_optical_power(agent);
+ 		length = rtl9617c_omci_dispatch_apply(agent, input, (size_t)rx_length,
+ 			output, sizeof(output), &backend_result, apply_paths, &business);
+ 		mib_committed = rtl9617c_omci_take_mib_commit(agent);

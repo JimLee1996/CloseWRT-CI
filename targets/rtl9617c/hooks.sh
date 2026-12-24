@@ -18,6 +18,16 @@ pre_config() {
 	if ! ./feeds/rtl9617c/apply-luci-patches.sh; then
 		echo "::warning::apply-luci-patches.sh 执行失败，已跳过"
 	fi
+
+	local PON_CONTROL_DIR="./feeds/rtl9617c/rtl9617c-pon-control"
+	local HOOK_DIR
+	HOOK_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+	if [ -d "$PON_CONTROL_DIR" ]; then
+		FIX "rtl9617c-pon-optical-power" "$PON_CONTROL_DIR" \
+			patch -d "$PON_CONTROL_DIR" -p1 -N < "$HOOK_DIR/patches/rtl9617c-pon-optical-power.patch"
+	else
+		echo "::warning::rtl9617c-pon-control 源码目录不存在，跳过光功率补丁"
+	fi
 }
 
 post_config() {
