@@ -2,6 +2,8 @@
 
 一个目录 = 一个**构建目标（target）**。目录里的每个文件只回答一个问题；改什么，就读哪个文件。
 术语以 [`GLOSSARY.md`](../GLOSSARY.md) 为准：**target** 是构建单位，**平台** / **子平台**是源码库的内部属性。
+拆分判据不是只看芯片：当角色与包集无法在同一份配置里正向表达时，也拆成独立 target
+（见 [ADR-0002](../docs/adr/0002-one-target-per-chip.md) 与 [ADR-0012](../docs/adr/0012-tyfca1-is-a-target.md)）。
 
 ## 角色文件
 
