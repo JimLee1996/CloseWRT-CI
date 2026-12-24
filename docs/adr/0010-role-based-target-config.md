@@ -81,7 +81,8 @@ WiFi 选项。
 
 ## 相关
 
-- [ADR-0002](0002-one-target-per-chip.md)：配置互斥才拆 target。
+- [ADR-0002](0002-one-target-per-chip.md)：配置互斥，或角色与包集无法正向表达时，拆 target。
+- [ADR-0012](0012-tyfca1-is-a-target.md)：TYFCA1 因角色与包集差异拆为独立 target。
 - [ADR-0003](0003-repeat-is-deliberate.md)：policy / mechanism 边界。
 - [ADR-0004](0004-warp-must-be-explicit.md)：`WARP_*` 必须写死。
 - [ADR-0005](0005-no-test-suite.md)：验证入口只有 `check` 与 `CWRT-ALL` 的 `TEST`。

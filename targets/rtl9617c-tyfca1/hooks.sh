@@ -2,8 +2,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 VIKINGYFY
 
-# 由 lib/hooks.sh source，cwd 是源码库根。
-
 pre_config() {
 	# 该脚本正常工作时必然改写守卫文件，包进 FIX 会被误判成"无变化"。
 	if ! ./feeds/rtl9617c/apply-luci-patches.sh; then
