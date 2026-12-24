@@ -23,7 +23,7 @@ MT7981/MT7986 属于前者，理由见下一节。反例是 `targets/rtl9617c/`�
 四变体）与 RTL9607DM（TYFCA1）。这条源码库里没有按芯片二选一的 Kconfig `choice`——
 `RTL9617C_NI` / `_FE` / `_PON` 等符号只按平台开关；芯片差异落在各自的 DTS（TYFCA1 删掉
 1100/1150/1200 MHz OPP、补 625/900 MHz）与源码库 `image/Makefile` 的 `DEVICE_PACKAGES`；
-feed 里的包依赖全是 `@TARGET_rtl9617c`，没有按设备名判断。因此一份配置能同时编出两台设备的固件，
+feed 里的包依赖是平台级的（源码线使用 `TARGET_taurus`，并兼容旧 `TARGET_rtl9617c`），没有按设备名判断。因此一份配置能同时编出两台设备的固件，
 不需要拆 target。给 TYFCA1 单开目录只会得到一份逐字节相同的配置，属于 ADR-0003 要避免的重复。
 
 ## 理由

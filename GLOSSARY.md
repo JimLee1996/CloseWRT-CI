@@ -40,6 +40,14 @@ _Avoid_: 源, 仓库列表
 从主网关向下行光口接子网关的控制栈，由 `openwrt-fttr` 守护进程与 `luci-app-fttr` 界面组成，负责子机发现、OMCI/ACS 与桥接转发。它管的是**下行**光口；10G PON 上行注册是另一套栈（PON 控制与 `pon` 配置），两者不要混称。
 _Avoid_: 用 FTTR 指代 PON 上行, 光猫
 
+**主光猫**:
+FTTR 链路的上行网关，TYFZA1 承担此角色：LAN 默认 `192.168.1.1/24`，保留 DHCPv4 server，负责下行 FTTR 与主网关功能。
+_Avoid_: 主路由, 主机
+
+**从光猫**:
+接在主光猫下行光口或 LAN 侧的桥接设备，TYFCA1 承担此角色：`br-lan` 汇总 PON、LAN 与 WiFi，`lan` 作为 DHCP client 从主光猫获取管理地址，`lan_static` 提供 `192.168.2.1/24` 本地静态管理地址且不分配 DHCP。
+_Avoid_: 子路由, 从路由
+
 **FPGA 光口前端**:
 TYFZA1 下行 FTTR 光口的硬件前端，由 `kmod-tyfza1-cane-fpga` 驱动。非 ASIC 变体是 Cane/Pango FPGA（SPI + bitstream），ASIC 变体是 UMM1001M（仅 MDIO）；同一个驱动覆盖两种连接方式，所以它不按**变体**拆分。它不是 PON 上行，也不等于 FTTR 控制栈本身。
 _Avoid_: 用 FPGA 指代整个 FTTR 功能

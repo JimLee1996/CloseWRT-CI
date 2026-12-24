@@ -21,7 +21,7 @@ toolchain-<源码库>-<分支>-<指纹>
 ```
 
 指纹只覆盖 `ARCH` / `CPU_TYPE` / `GCC_VERSION` / `BINUTILS_VERSION` / `LIBC` /
-`build_version` / `toolchain/` 内容哈希，**不含主机系统**。而缓存里装的是
+`build_version` / `toolchain/` 与 `tools/` 内容哈希，**不含主机系统**。而缓存里装的是
 `staging_dir/host`、`build_dir/host` 这类**为构建主机编译**的产物。换主机后，
 22.04 编出的 host 工具会在同一个键下被 24.04 静默恢复——编得过，产物却与"缓存描述的环境"不一致。
 

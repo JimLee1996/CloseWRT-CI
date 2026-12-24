@@ -1,6 +1,7 @@
 # 天翼 TYFZA1（Realtek RTL9617C，四个变体共用同一份配置）
 # ASIC 的 FTTR 光口前端是 UMM1001M（仅 MDIO），非 ASIC 是 realtek,cane-fttr-fpga（SPI）；
 # 两者固件不通用，必须各自成行。
+# 角色：主光猫。LAN 固定为 192.168.1.1/24，保留 DHCPv4 server 与默认地址池。
 tianyi_tyfza1_2p5g
 tianyi_tyfza1_4ge
 tianyi_tyfza1_2p5g_asic
@@ -8,7 +9,7 @@ tianyi_tyfza1_4ge_asic
 
 # 天翼 TYFCA1（RTL9607DM，1G PON；注意不是 RTL9617C）
 # 与 TYFZA1 不同芯片但共用配置：没有二选一的 Kconfig choice（ADR-0002 的边界说明）。
-# 刷机注意：feed 的 /etc/config/pon 默认 mode='epon-d10g'，这是 10G 非对称 EPON，
-# TYFCA1 的光口不支持。首次启动必须进 LuCI 改成 gpon 或 epon，否则光纤上行不注册
-# （LAN 仍可用）。
+# 角色：从光猫。br-lan 承载 pon0、lan1、lan2 与 WiFi；lan 通过 DHCP client 从主光猫取地址，
+# lan_static 是 192.168.2.1/24 的本地静态管理地址且不提供 DHCP。
+# PON 模式由 feed 的 90-rtl9617c-pon-mode 在首启自动设为 gpon，不需要进 LuCI 手工切换。
 tianyi_tyfca1_2p5g

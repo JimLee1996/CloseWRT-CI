@@ -16,15 +16,10 @@ pre_config() {
 }
 
 post_config() {
-	FIX "luci-flash-ip" "./feeds/luci/modules/luci-mod-system" \
-		find ./feeds/luci/modules/luci-mod-system/ -type f -name "flash.js" -exec sed -i "s/192\.168\.[0-9]*\.[0-9]*/$WRT_IP/g" {} +
-
 	FIX "luci-build-mark" "./feeds/luci/modules/luci-mod-status" \
 		find ./feeds/luci/modules/luci-mod-status/ -type f -name "10_system.js" -exec sed -i "s/(\(luciversion || ''\))/(\1) + (' \/ $WRT_MARK-$WRT_DATE')/g" {} +
 
 	local CFG_FILE="./package/base-files/files/bin/config_generate"
-	FIX "config-generate-ip" "$CFG_FILE" \
-		sed -i "s/192\.168\.[0-9]*\.[0-9]*/$WRT_IP/g" "$CFG_FILE"
 	FIX "config-generate-hostname" "$CFG_FILE" \
 		sed -i "s/hostname='.*'/hostname='$WRT_NAME'/g" "$CFG_FILE"
 
@@ -40,4 +35,18 @@ post_config() {
 	local RUST_FILE=$(find ./feeds/packages/ -maxdepth 3 -type f -wholename "*/rust/Makefile" | head -n 1 || true)
 	FIX "rust" "$RUST_FILE" \
 		sed -i 's/ci-llvm=true/ci-llvm=false/g' "$RUST_FILE"
+
+	local TYFCA1_PACKAGES="-luci-app-rtl9617c-qos-v2 -openwrt-fttr -luci-app-fttr -kmod-tyfza1-cane-fpga -luci-app-homeproxy -luci-app-easytier -luci-app-frpc -luci-app-frps -luci-app-ddns-go -luci-app-rtp2httpd -ethtool -htop -tc-tiny -kmod-nft-tproxy -kmod-tun -kmod-inet-diag -kmod-sched-core -kmod-crypto-ccm -kmod-crypto-cmac -kmod-crypto-ctr -kmod-crypto-gcm -kmod-crypto-gf128 -kmod-crypto-ghash -kmod-crypto-hmac -kmod-crypto-rng -kmod-crypto-seqiv -kmod-crypto-sha512"
+	FIX "tyfca1-device-packages" "./.config" \
+		sed -i "s|^CONFIG_TARGET_DEVICE_PACKAGES_taurus_generic_DEVICE_tianyi_tyfca1_2p5g=\"\"$|CONFIG_TARGET_DEVICE_PACKAGES_taurus_generic_DEVICE_tianyi_tyfca1_2p5g=\"$TYFCA1_PACKAGES\"|" ./.config
+	if ! grep -q '^CONFIG_TARGET_DEVICE_PACKAGES_taurus_generic_DEVICE_tianyi_tyfca1_2p5g="[^"]' ./.config; then
+		echo "::warning::TYFCA1 负包列表未写入 .config，构建产物会保留全部扩展包"
+	fi
+
+	local ROLE_SCRIPT="./package/base-files/files/etc/uci-defaults/95-rtl9617c-fttr-role"
+	FIX "rtl9617c-fttr-role" "./package/base-files/files/etc/uci-defaults" \
+		cp "$REPO_ROOT/targets/rtl9617c/95-rtl9617c-fttr-role" "$ROLE_SCRIPT"
+	if [ ! -f "$ROLE_SCRIPT" ]; then
+		echo "::warning::首启脚本未安装到 $ROLE_SCRIPT"
+	fi
 }

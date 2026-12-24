@@ -54,16 +54,22 @@ if [ -f toolchain/build_version ]; then
 fi
 BUILDER=${BUILDER:-0}
 
-#toolchain/ 目录的补丁与脚本哈希：上游 rebase 时改的多半是这里。
-#tools/ 故意不哈希——它变动频繁得多，哈希进来等于每次上游提交都让缓存失效。
-if [ ! -d toolchain ]; then
-	echo "::error::$TOPDIR/toolchain 不存在，无法计算工具链指纹"
-	exit 1
-fi
-TREE_HASH=$(find toolchain -type f ! -path '*/.*' ! -name '*.orig' ! -name '*.rej' ! -name '*~' \
-	-exec md5sum {} + | awk '{print $1}' | LC_ALL=C sort | md5sum | cut -c1-16)
+#缓存里有 staging_dir/host 与 build_dir/host，所以 tools/ 的源码和补丁同样属于
+#缓存输入。旧键只覆盖 toolchain/，上游新增 host 工具依赖时会命中缺少产物的缓存。
+for DIR in toolchain tools; do
+	if [ ! -d "$DIR" ]; then
+		echo "::error::$TOPDIR/$DIR 不存在，无法计算工具链指纹"
+		exit 1
+	fi
+done
+hash_tree() {
+	find "$1" -type f ! -path '*/.*' ! -name '*.orig' ! -name '*.rej' ! -name '*~' \
+		-exec md5sum {} + | awk '{print $1}' | LC_ALL=C sort | md5sum | cut -c1-16
+}
+TOOLCHAIN_HASH=$(hash_tree toolchain)
+TOOLS_HASH=$(hash_tree tools)
 
-FPRINT="${ARCH}-${CPU_TYPE:-generic}-${GCCV}-${BINV}-${LIBC}-${BUILDER}-${TREE_HASH}"
+FPRINT="${ARCH}-${CPU_TYPE:-generic}-${GCCV}-${BINV}-${LIBC}-${BUILDER}-${TOOLCHAIN_HASH}-${TOOLS_HASH}"
 
 #按 rules.mk 的 TARGET_DIR_NAME/TOOLCHAIN_DIR_NAME 规则拼一遍，只为让人能对上目录名
 ARCH_SUFFIX=""
@@ -81,7 +87,8 @@ echo "gcc=$GCCV"
 echo "binutils=$BINV"
 echo "libc=$LIBC"
 echo "build_version=$BUILDER"
-echo "toolchain 目录哈希=$TREE_HASH"
+echo "toolchain 目录哈希=$TOOLCHAIN_HASH"
+echo "tools 目录哈希=$TOOLS_HASH"
 echo "工具链目录名=toolchain-${ARCH}${ARCH_SUFFIX}_gcc-${GCCV}${DIR_SUFFIX}"
 echo "指纹=$FPRINT"
 

@@ -1,0 +1,103 @@
+#!/bin/sh
+
+board=$(cat /tmp/sysinfo/board_name 2>/dev/null)
+
+delete_firewall_sections() {
+	local kind=$1 key=$2 value=$3 extra_key=$4 extra_value=$5
+	local index name
+
+	for index in $(uci -q show firewall | sed -n "s/^firewall\.@$kind\[\([0-9][0-9]*\)\]\.$key='$value'\$/\1/p" | sort -nr); do
+		if [ -n "$extra_key" ] && [ "$(uci -q get "firewall.@$kind[$index].$extra_key")" != "$extra_value" ]; then
+			continue
+		fi
+		uci -q delete "firewall.@$kind[$index]"
+	done
+
+	for name in $(uci -q show firewall | sed -n "s/^firewall\.\([^.]*\)\.$key='$value'\$/\1/p"); do
+		case "$name" in
+		@*) continue ;;
+		esac
+		[ "$(uci -q get "firewall.$name")" = "$kind" ] || continue
+		if [ -n "$extra_key" ] && [ "$(uci -q get "firewall.$name.$extra_key")" != "$extra_value" ]; then
+			continue
+		fi
+		uci -q delete "firewall.$name"
+	done
+}
+
+case "$board" in
+tianyi,tyfza1*)
+	uci -q delete network.lan.ipaddr
+	uci -q set network.lan.proto='static'
+	uci -q add_list network.lan.ipaddr='192.168.1.1/24'
+	uci -q commit network
+	;;
+tianyi,tyfca1*)
+	local_bridge=
+	for section in $(uci -q show network | sed -n "s/^network\.\([^.=]*\)\.name='br-lan'$/\1/p"); do
+		if [ "$(uci -q get "network.$section.type")" = "bridge" ]; then
+			local_bridge=$section
+			break
+		fi
+	done
+
+	[ -n "$local_bridge" ] && uci -q delete "network.$local_bridge.ports"
+	[ -n "$local_bridge" ] || local_bridge=$(uci -q add network device)
+	uci -q set "network.$local_bridge.type"='bridge'
+	uci -q set "network.$local_bridge.name"='br-lan'
+	uci -q add_list "network.$local_bridge.ports"='pon0'
+	uci -q add_list "network.$local_bridge.ports"='lan1'
+	uci -q add_list "network.$local_bridge.ports"='lan2'
+
+	uci -q delete network.wan
+	uci -q delete network.wan6
+
+	uci -q delete network.lan
+	uci -q set network.lan='interface'
+	uci -q set network.lan.device='br-lan'
+	uci -q set network.lan.proto='dhcp'
+	uci -q set network.lan.defaultroute='0'
+	uci -q set network.lan.peerdns='1'
+	uci -q delete network.lan6
+
+	# UCI section names cannot contain hyphens.
+	uci -q delete network.lan_static
+	uci -q set network.lan_static='interface'
+	uci -q set network.lan_static.device='br-lan'
+	uci -q set network.lan_static.proto='static'
+	uci -q add_list network.lan_static.ipaddr='192.168.2.1/24'
+
+	local_lan_zone=
+	for section in $(uci -q show firewall | sed -n "s/^firewall\.\([^.=]*\)\.name='lan'$/\1/p"); do
+		if [ "$(uci -q get "firewall.$section")" = "zone" ]; then
+			local_lan_zone=$section
+			break
+		fi
+	done
+	if [ -n "$local_lan_zone" ]; then
+		uci -q del_list "firewall.$local_lan_zone.network"='lan'
+		uci -q del_list "firewall.$local_lan_zone.network"='lan_static'
+		uci -q add_list "firewall.$local_lan_zone.network"='lan'
+		uci -q add_list "firewall.$local_lan_zone.network"='lan_static'
+	fi
+
+	delete_firewall_sections zone name wan
+	delete_firewall_sections forwarding src lan dest wan
+	delete_firewall_sections rule src wan
+
+	uci -q set dhcp.lan.ignore='1'
+	uci -q set dhcp.lan.dhcpv4='disabled'
+	uci -q set dhcp.lan.dhcpv6='disabled'
+	uci -q set dhcp.lan.ra='disabled'
+	uci -q delete dhcp.lan.start
+	uci -q delete dhcp.lan.limit
+	uci -q delete dhcp.lan.leasetime
+	uci -q set dhcp.@dnsmasq[0].disabled='1'
+
+	uci -q commit network
+	uci -q commit firewall
+	uci -q commit dhcp
+	;;
+esac
+
+exit 0

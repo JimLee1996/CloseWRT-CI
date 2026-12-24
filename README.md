@@ -12,15 +12,16 @@
 |---|---|---|---|---|
 | [`mt7981`](targets/mt7981/target.conf) | `chasey-dev/immortalwrt-mt798x-rebase` | `25.12` | `mediatek` / `filogic` | `zhao_7981r128-mtkuboot` |
 | [`mt7986`](targets/mt7986/target.conf) | 同上 | `25.12` | `mediatek` / `filogic` | `netcore_n60-pro-mtkuboot`、`netcore_n60-pro` |
-| [`rtl9617c`](targets/rtl9617c/target.conf) | `crysister/rtl9617c-immortalwrt` | `master` | `rtl9617c` / `generic` | TYFZA1 四变体、`tianyi_tyfca1_2p5g` |
+| [`rtl9617c`](targets/rtl9617c/target.conf) | `crysister/rtl9617c-immortalwrt` | `master` | `taurus` / `generic` | TYFZA1 四变体、`tianyi_tyfca1_2p5g` |
 | [`an7581`](targets/an7581/target.conf) | `wuziwei/ponwrt-AN7581` | `master` | `airoha` / `an7581` | `h3c_hm2004-du`、`nokia_xg-040g-md-ubi` |
 
 拆 target 的判据是**配置互斥**：一份配置只能服务一款芯片时各自成 target，没有互斥 `choice` 的
 机型可以共用一个 target（[ADR-0002](docs/adr/0002-one-target-per-chip.md)）。
 
-`rtl9617c` 的 TYFCA1 是 1G PON 机型，**首次启动必须进 LuCI 把线路协议从默认的 `epon-d10g`
-改成 `gpon` 或 `epon`**，否则光纤上行无法注册（LAN 仍可用）。机型与变体的区别见
-[GLOSSARY.md](GLOSSARY.md)。
+`rtl9617c` 的 TYFZA1 是主光猫（LAN `192.168.1.1/24`），TYFCA1 是从光猫（`lan` 从主光猫取
+DHCP 地址，`lan_static` 为 `192.168.2.1/24` 本地管理地址）；首启脚本按 `board_name` 自动应用
+角色网络配置。TYFCA1 的 PON 模式由 feed 的 `90-rtl9617c-pon-mode` 自动设置，不需要进 LuCI
+手工切换。机型与变体的区别见 [GLOSSARY.md](GLOSSARY.md)。
 
 **新增一台设备只改 `devices.txt` 一行；新增一条源码线只加一个目录。两种情况都不用动 workflow。**
 
@@ -50,7 +51,7 @@ target 调用一次 `WRT-CORE`。`WRT-CORE` 内部按顺序：
 | feeds | `feeds update -a` / `install -a`，**不重写 `feeds.conf.default`** |
 | 配置前 | `lib/hooks.sh pre <target>`：改 feeds、换包源码 |
 | 渲染配置 | `lib/target.sh render` 拼出 `.config`：平台行 → 子平台行 → 设备行 → 各角色文件 |
-| 配置后 | `lib/hooks.sh post <target>`：改写源码默认值（IP、主机名）、打补丁、追加私有配置 |
+| 配置后 | `lib/hooks.sh post <target>`：改写源码默认值（主机名）、裁剪设备包集、安装首启脚本、打补丁、追加私有配置 |
 | 准备主机 | 复用 runner 的 Go；`make defconfig`；`make clean` |
 | 工具链缓存 | 按最终 `.config` 算指纹；命中就恢复并修正时间戳 |
 | 编译 | `make download` 后 `make -j`（失败回落 `make -j1 V=s`） |
@@ -64,7 +65,8 @@ post hooks → defconfig」，然后把 `.config` 作为 `Config-*.txt` 发出�
 
 只缓存 `staging_dir/host`、`staging_dir/toolchain-*`、`build_dir/host`、`build_dir/toolchain-*`。
 键是 `toolchain-<源码库>-<分支>-<主机>-<指纹>`，指纹取最终 `.config` 里的工具链版本、上游
-`toolchain/build_version` 与 `toolchain/` 目录内容，主机段取 `/etc/os-release` 与 `RUNNER_ARCH`。
+`toolchain/build_version` 以及 `toolchain/`、`tools/` 目录内容，主机段取 `/etc/os-release` 与
+`RUNNER_ARCH`。
 同源同架构的 target 共用一份，上游换工具链版本时自动分到新键
 （[ADR-0007](docs/adr/0007-toolchain-cache-is-fingerprint-keyed.md)、
 [ADR-0009](docs/adr/0009-ubuntu-2404-and-host-in-cache-key.md)）。
